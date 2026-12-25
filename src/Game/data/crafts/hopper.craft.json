@@ -1,0 +1,158 @@
+{
+  "Name": "Apogee Hopper Mk1",
+  "RootPartId": "e6e3b29c5b",
+  "Parts": [
+    {
+      "InstanceId": "e6e3b29c5b",
+      "PartId": "pod_mk1",
+      "ParentInstanceId": null,
+      "AttachmentMode": "Root",
+      "Position": [
+        0,
+        0,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "6752cf82ab",
+      "PartId": "chute_mk1",
+      "ParentInstanceId": "e6e3b29c5b",
+      "AttachmentMode": "StackTop",
+      "Position": [
+        0,
+        0.795,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "e182d26caa",
+      "PartId": "heatshield_125",
+      "ParentInstanceId": "e6e3b29c5b",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -0.745,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "989b410fbb",
+      "PartId": "decoupler_stack_125",
+      "ParentInstanceId": "e182d26caa",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -0.985,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "ffa08bdd6d",
+      "PartId": "srb_hammer",
+      "ParentInstanceId": "989b410fbb",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -2.8049999999999997,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "78f8bab21a",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "ffa08bdd6d",
+      "AttachmentMode": "Radial",
+      "Position": [
+        1.0925,
+        -3.905,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 612642
+    },
+    {
+      "InstanceId": "9ce9dc80b2",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "ffa08bdd6d",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.5462499999999998,
+        -3.905,
+        0.9461327536344993
+      ],
+      "Rotation": [
+        -0,
+        -0.8660254037844386,
+        -0,
+        0.5000000000000001
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 612642
+    },
+    {
+      "InstanceId": "195d2849bc",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "ffa08bdd6d",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.5462500000000005,
+        -3.905,
+        -0.946132753634499
+      ],
+      "Rotation": [
+        -0,
+        -0.8660254037844387,
+        -0,
+        -0.4999999999999998
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 612642
+    }
+  ]
+}

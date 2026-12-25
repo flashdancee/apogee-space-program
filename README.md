@@ -40,7 +40,7 @@ dotnet test SpaceProgram.sln --configuration Release
 ```bash
 dotnet build src/Game/ApogeeGame.csproj
 godot --headless --path src/Game --import --quit
-godot --headless --path src/Game --scene res://scenes/HeadlessSmokeTest.tscn --quit
+godot --headless --path src/Game res://scenes/HeadlessSmokeTest.tscn
 ```
 
 ## Flight Controls
