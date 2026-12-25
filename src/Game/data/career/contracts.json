@@ -1,0 +1,81 @@
+{
+  "contracts": [
+    {
+      "id": "first_launch",
+      "title": "Escape the Pad: 5 km Sounding Flight",
+      "description": "Launch a spacecraft from Aurelia Space Center and reach an altitude of at least 5,000 meters.",
+      "goalType": "ReachAltitude",
+      "targetBodyId": "aurelia",
+      "targetValueMeters": 5000.0,
+      "rewardFunds": 12000.0,
+      "rewardScience": 10.0,
+      "prerequisiteContractId": null
+    },
+    {
+      "id": "karman_line",
+      "title": "Cross the Kármán Line (70 km Space)",
+      "description": "Push beyond Aurelia's atmosphere above 70 km altitude into the vacuum of space.",
+      "goalType": "ReachAltitude",
+      "targetBodyId": "aurelia",
+      "targetValueMeters": 70000.0,
+      "rewardFunds": 22000.0,
+      "rewardScience": 18.0,
+      "prerequisiteContractId": "first_launch"
+    },
+    {
+      "id": "aurelia_orbit",
+      "title": "Achieve Stable Aurelia Orbit",
+      "description": "Establish an elliptical orbit around Aurelia with both Apoapsis and Periapsis above 70 km.",
+      "goalType": "AchieveOrbit",
+      "targetBodyId": "aurelia",
+      "targetValueMeters": 70000.0,
+      "rewardFunds": 45000.0,
+      "rewardScience": 35.0,
+      "prerequisiteContractId": "karman_line"
+    },
+    {
+      "id": "dock_station_alpha",
+      "title": "Dock with Apogee Station Alpha",
+      "description": "Rendezvous in Aurelia orbit using RCS translation and hard-dock with Apogee Station Alpha.",
+      "goalType": "DockWithVessel",
+      "targetBodyId": "aurelia",
+      "targetValueMeters": 0.0,
+      "rewardFunds": 65000.0,
+      "rewardScience": 50.0,
+      "prerequisiteContractId": "aurelia_orbit"
+    },
+    {
+      "id": "selene_flyby",
+      "title": "Selene Lunar Flyby",
+      "description": "Plan a trans-lunar injection maneuver and enter the Sphere of Influence of Selene.",
+      "goalType": "EnterBodySoI",
+      "targetBodyId": "selene",
+      "targetValueMeters": 0.0,
+      "rewardFunds": 75000.0,
+      "rewardScience": 55.0,
+      "prerequisiteContractId": "aurelia_orbit"
+    },
+    {
+      "id": "selene_flag",
+      "title": "Plant a Flag on Selene",
+      "description": "Land safely on the cratered surface of Selene, go EVA, and plant a mission flag.",
+      "goalType": "PlantFlagOnBody",
+      "targetBodyId": "selene",
+      "targetValueMeters": 0.0,
+      "rewardFunds": 140000.0,
+      "rewardScience": 110.0,
+      "prerequisiteContractId": "selene_flyby"
+    },
+    {
+      "id": "mintaka_expedition",
+      "title": "Explore Mintaka",
+      "description": "Navigate an inclined transfer to the icy outer moon Mintaka and enter its Sphere of Influence.",
+      "goalType": "EnterBodySoI",
+      "targetBodyId": "mintaka",
+      "targetValueMeters": 0.0,
+      "rewardFunds": 160000.0,
+      "rewardScience": 120.0,
+      "prerequisiteContractId": "selene_flyby"
+    }
+  ]
+}

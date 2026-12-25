@@ -74,9 +74,11 @@ public static class CompoundBodySolver
                 weightedCot += (part.LocalPosition - new Vector3d(0, halfH, 0)) * tN;
             }
 
-            double aeroW = part.Definition.LiftAreaM2 > 0.0
-                ? part.Definition.LiftAreaM2 * 4.0
-                : part.Definition.CrossSectionAreaM2 * part.Definition.DragCoefficient * 0.25;
+            double aeroW = part.Definition.Wing is { } wSpec
+                ? wSpec.WingAreaM2 * 6.0
+                : part.Definition.LiftAreaM2 > 0.0
+                    ? part.Definition.LiftAreaM2 * 4.0
+                    : part.Definition.CrossSectionAreaM2 * part.Definition.DragCoefficient * 0.25;
             liftWeight += aeroW;
             weightedCol += part.LocalPosition * aeroW;
         }

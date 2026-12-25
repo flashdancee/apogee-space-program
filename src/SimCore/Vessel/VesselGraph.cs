@@ -49,6 +49,8 @@ public sealed class PartInstance
     public double TemperatureK { get; set; } = 288.0;
     public bool IsEngineActive { get; set; }
     public bool IsDecoupled { get; set; }
+    public bool IsDockedConnection { get; set; }
+    public string? DockedPartnerId { get; set; }
     public ParachuteState ParachuteState { get; set; } = ParachuteState.Stowed;
     public double ParachuteDeployFraction { get; set; }
     public bool LandingLegsDeployed { get; set; }
@@ -88,6 +90,8 @@ public sealed class PartInstance
             TemperatureK = TemperatureK,
             IsEngineActive = IsEngineActive,
             IsDecoupled = IsDecoupled,
+            IsDockedConnection = IsDockedConnection,
+            DockedPartnerId = DockedPartnerId,
             ParachuteState = ParachuteState,
             ParachuteDeployFraction = ParachuteDeployFraction,
             LandingLegsDeployed = LandingLegsDeployed,
@@ -308,8 +312,14 @@ public sealed class VesselGraph
 
     /// <summary>
     /// Consumes propellant required by an active engine for dt seconds. Returns true if full fuel was available.
+    /// Supports SolidFuel, LiquidBipropellant, and air-breathing Jet (LiquidFuel + IntakeAir).
     /// </summary>
-    public bool TryConsumeEnginePropellant(PartInstance enginePart, double throttle, double dt, out double actualThrottleFraction)
+    public bool TryConsumeEnginePropellant(
+        PartInstance enginePart,
+        double throttle,
+        double dt,
+        out double actualThrottleFraction,
+        double pressureAtm = 1.0)
     {
         actualThrottleFraction = 0.0;
         var spec = enginePart.Definition.Engine;
@@ -323,6 +333,23 @@ public sealed class VesselGraph
         double requiredMass = spec.GetFullThrottleMassFlowKgPerSec() * effectiveThrottle * dt;
         if (requiredMass <= 0.0)
             return false;
+
+        if (spec.RequiresIntakeAir)
+        {
+            if (pressureAtm < 0.03 || !HasAirIntake)
+                return false;
+
+            var connectedAir = GetFuelConnectedParts(enginePart);
+            var jetFuelTanks = connectedAir.Where(p => p.GetResource("LiquidFuel") > 1e-6).ToList();
+            double availJetFuel = jetFuelTanks.Sum(t => t.GetResource("LiquidFuel"));
+            if (availJetFuel <= 1e-6)
+                return false;
+
+            double jetRatio = System.Math.Min(1.0, availJetFuel / requiredMass);
+            DrainProportional(jetFuelTanks, "LiquidFuel", requiredMass * jetRatio, availJetFuel);
+            actualThrottleFraction = effectiveThrottle * jetRatio;
+            return actualThrottleFraction > 1e-4;
+        }
 
         if (string.Equals(spec.PropellantType, "SolidFuel", StringComparison.OrdinalIgnoreCase))
         {
@@ -359,6 +386,158 @@ public sealed class VesselGraph
 
         actualThrottleFraction = effectiveThrottle * ratio;
         return actualThrottleFraction > 1e-4;
+    }
+
+    /// <summary>
+    /// Draws MonoPropellant vessel-wide (KSP all-vessel flow) to power RCS translation/attitude thrusters.
+    /// </summary>
+    public bool TryConsumeRcsPropellant(double requestedThrustNewtons, double dt, out double actualThrustFraction)
+    {
+        actualThrustFraction = 0.0;
+        if (requestedThrustNewtons <= 1e-3 || dt <= 0.0)
+            return false;
+
+        var rcsParts = _partsById.Values.Where(p => p.Definition.Rcs is not null).ToList();
+        if (rcsParts.Count == 0)
+            return false;
+
+        double avgIsp = rcsParts.Average(p => p.Definition.Rcs!.IspVacuum);
+        double reqMass = (requestedThrustNewtons / (avgIsp * AstroConstants.StandardGravity)) * dt;
+        var monoTanks = _partsById.Values.Where(p => p.GetResource("MonoPropellant") > 1e-6).ToList();
+        double avail = monoTanks.Sum(t => t.GetResource("MonoPropellant"));
+        if (avail <= 1e-6)
+            return false;
+
+        double ratio = System.Math.Min(1.0, avail / reqMass);
+        DrainProportional(monoTanks, "MonoPropellant", reqMass * ratio, avail);
+        actualThrustFraction = ratio;
+        return ratio > 1e-4;
+    }
+
+    /// <summary>
+    /// Hard-docks a target VesselGraph onto this vessel port-to-port, merging both into a single
+    /// wobble-free compound rigid-body graph while recording the docked seam for clean UndockPort() separation.
+    /// </summary>
+    public bool DockWith(VesselGraph targetVessel, string activePortId, string targetPortId)
+    {
+        if (!_partsById.TryGetValue(activePortId, out var myPort) ||
+            !targetVessel._partsById.TryGetValue(targetPortId, out var theirPort))
+            return false;
+
+        if (myPort.Definition.DockingPort is null || theirPort.Definition.DockingPort is null)
+            return false;
+
+        // Flip target vessel 180 deg around X so theirPort faces -myPortAxis, placed flush nose-to-nose
+        Quaterniond flip = Quaterniond.FromAxisAngle(Vector3d.UnitX, System.Math.PI);
+        double portSpacing = (myPort.Definition.HeightMeters + theirPort.Definition.HeightMeters) * 0.5;
+        Vector3d myPortAxis = myPort.LocalRotation.Rotate(Vector3d.UnitY).Normalized;
+        Vector3d targetPortNewLocalPos = myPort.LocalPosition + myPortAxis * portSpacing;
+
+        // Re-parent target vessel around theirPort so BFS subtree detaches cleanly on UndockPort()
+        var clonedTargetParts = new Dictionary<string, PartInstance>(StringComparer.OrdinalIgnoreCase);
+        var idRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var tp in targetVessel.Parts)
+        {
+            string newId = _partsById.ContainsKey(tp.InstanceId) ? $"dk_{Guid.NewGuid().ToString("N")[..8]}" : tp.InstanceId;
+            idRemap[tp.InstanceId] = newId;
+        }
+
+        // Build undirected adjacency of target vessel to re-root at theirPort
+        var adj = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tp in targetVessel.Parts)
+            adj[tp.InstanceId] = [];
+        foreach (var tp in targetVessel.Parts)
+        {
+            if (tp.ParentInstanceId is not null && adj.ContainsKey(tp.ParentInstanceId))
+            {
+                adj[tp.InstanceId].Add(tp.ParentInstanceId);
+                adj[tp.ParentInstanceId].Add(tp.InstanceId);
+            }
+        }
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string OldId, string NewParentId)>();
+        queue.Enqueue((theirPort.InstanceId, myPort.InstanceId));
+        visited.Add(theirPort.InstanceId);
+
+        while (queue.Count > 0)
+        {
+            var (oldId, newParentId) = queue.Dequeue();
+            var src = targetVessel.GetPart(oldId);
+            string mappedId = idRemap[oldId];
+
+            Vector3d relFromTheirPort = src.LocalPosition - theirPort.LocalPosition;
+            Vector3d placedPos = targetPortNewLocalPos + flip.Rotate(relFromTheirPort);
+            Quaterniond placedRot = (flip * src.LocalRotation).Normalized;
+
+            var clone = new PartInstance(src.Definition, mappedId)
+            {
+                ParentInstanceId = newParentId,
+                AttachmentMode = oldId == theirPort.InstanceId ? AttachmentMode.StackTop : src.AttachmentMode,
+                LocalPosition = placedPos,
+                LocalRotation = placedRot,
+                StageIndex = src.StageIndex,
+                SymmetryGroupId = src.SymmetryGroupId,
+                TemperatureK = src.TemperatureK,
+                IsEngineActive = false
+            };
+            clone.Resources.Clear();
+            foreach (var (rk, rv) in src.Resources)
+                clone.Resources[rk] = rv;
+
+            _partsById[mappedId] = clone;
+            clonedTargetParts[oldId] = clone;
+
+            foreach (string nb in adj[oldId])
+            {
+                if (visited.Add(nb))
+                    queue.Enqueue((nb, mappedId));
+            }
+        }
+
+        string mappedTheirPortId = idRemap[theirPort.InstanceId];
+        myPort.IsDockedConnection = true;
+        myPort.DockedPartnerId = mappedTheirPortId;
+        var joinedPort = _partsById[mappedTheirPortId];
+        joinedPort.IsDockedConnection = true;
+        joinedPort.DockedPartnerId = myPort.InstanceId;
+        return true;
+    }
+
+    /// <summary>
+    /// Cleanly separates a docked spacecraft back into an independent VesselGraph at the docked port seam.
+    /// </summary>
+    public VesselGraph? UndockPort(string portInstanceId)
+    {
+        if (!_partsById.TryGetValue(portInstanceId, out var port) ||
+            !port.IsDockedConnection ||
+            port.DockedPartnerId is null ||
+            !_partsById.TryGetValue(port.DockedPartnerId, out var partner))
+            return null;
+
+        port.IsDockedConnection = false;
+        port.DockedPartnerId = null;
+        partner.IsDockedConnection = false;
+        partner.DockedPartnerId = null;
+
+        // Detach whichever side is NOT on the root path
+        string detachRootId = string.Equals(partner.ParentInstanceId, port.InstanceId, StringComparison.OrdinalIgnoreCase)
+            ? partner.InstanceId
+            : port.InstanceId;
+
+        var removed = RemoveSubtree(detachRootId);
+        if (removed.Count == 0)
+            return null;
+
+        var separated = new VesselGraph { Name = $"{Name} Undocked" };
+        foreach (var rp in removed)
+        {
+            if (string.Equals(rp.InstanceId, detachRootId, StringComparison.OrdinalIgnoreCase))
+                rp.ParentInstanceId = null;
+            separated.AddPart(rp);
+        }
+        return separated;
     }
 
     private static void DrainProportional(List<PartInstance> tanks, string resource, double amount, double totalAvailable)
@@ -457,6 +636,25 @@ public sealed class VesselGraph
 
     public bool HasScienceBay =>
         _partsById.Values.Any(p => p.Definition.ScienceBaseValue > 0.0);
+
+    public bool HasAirIntake =>
+        _partsById.Values.Any(p => p.Definition.AirIntake is not null);
+
+    public bool HasRcsThrusters =>
+        _partsById.Values.Any(p => p.Definition.Rcs is not null);
+
+    public bool HasDockedConnection =>
+        _partsById.Values.Any(p => p.IsDockedConnection);
+
+    public bool IsSpaceplane =>
+        _partsById.Values.Any(p => p.Definition.Wing is not null) &&
+        _partsById.Values.Any(p => p.Definition.IsLandingGear || (p.Definition.Engine?.RequiresIntakeAir ?? false));
+
+    public double TotalCostFunds =>
+        _partsById.Values.Sum(p => p.Definition.CostFunds);
+
+    public double TotalRcsThrustNewtons =>
+        _partsById.Values.Where(p => p.Definition.Rcs is not null).Sum(p => p.Definition.Rcs!.ThrustNewtons);
 
     public string SerializeToJson()
     {

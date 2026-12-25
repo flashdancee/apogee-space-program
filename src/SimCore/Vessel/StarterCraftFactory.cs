@@ -115,4 +115,94 @@ public static class StarterCraftFactory
 
         return g;
     }
+
+    /// <summary>
+    /// Orbital research station placed in 100 km Aurelia orbit as a live rendezvous &amp; docking target.
+    /// </summary>
+    public static VesselGraph CreateApogeeStationAlpha(PartRegistry reg)
+    {
+        var g = new VesselGraph { Name = "Apogee Station Alpha" };
+        var core = new PartInstance(reg.Get("probe_octo")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        g.AddPart(core);
+
+        var topPort = g.AttachStackAbove(core, reg.Get("docking_port_jr"), stageIndex: 0);
+        var sci = g.AttachStackBelow(core, reg.Get("science_bay"), stageIndex: 0);
+        var fuel = g.AttachStackBelow(sci, reg.Get("tank_fl400"), stageIndex: 0);
+        g.AttachRadialSymmetry(fuel, reg.Get("solar_panel"), symmetryCount: 4, verticalOffsetMeters: 0.2, stageIndex: 0);
+        g.AttachRadialSymmetry(fuel, reg.Get("tank_mono_radial"), symmetryCount: 2, verticalOffsetMeters: -0.4, stageIndex: 0);
+        g.AttachRadialSymmetry(sci, reg.Get("rcs_quad_block"), symmetryCount: 4, verticalOffsetMeters: 0.0, stageIndex: 0);
+        var botPort = g.AttachStackBelow(fuel, reg.Get("docking_port_jr"), stageIndex: 0);
+        botPort.LocalRotation = Quaterniond.FromAxisAngle(Vector3d.UnitX, System.Math.PI);
+
+        return g;
+    }
+
+    /// <summary>
+    /// RCS-equipped crewed orbital rendezvous &amp; docking craft with Clamp-O-Ring port and ~4,400 m/s Delta-V.
+    /// </summary>
+    public static VesselGraph CreateOrbitalShuttle(PartRegistry reg)
+    {
+        var g = new VesselGraph { Name = "Gemini-Docking Rendezvous" };
+        var pod = new PartInstance(reg.Get("pod_mk1")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        g.AddPart(pod);
+
+        g.AttachStackAbove(pod, reg.Get("docking_port_jr"), stageIndex: 0);
+        g.AttachRadialSymmetry(pod, reg.Get("chute_mk1"), symmetryCount: 2, verticalOffsetMeters: 0.2, stageIndex: 0);
+        var shield = g.AttachStackBelow(pod, reg.Get("heatshield_125"), stageIndex: 0);
+        var decPod = g.AttachStackBelow(shield, reg.Get("decoupler_stack_125"), stageIndex: 1);
+
+        var orbTank = g.AttachStackBelow(decPod, reg.Get("tank_fl400"), stageIndex: 2);
+        g.AttachRadialSymmetry(orbTank, reg.Get("rcs_quad_block"), symmetryCount: 4, verticalOffsetMeters: 0.55, stageIndex: 2);
+        g.AttachRadialSymmetry(orbTank, reg.Get("tank_mono_radial"), symmetryCount: 2, verticalOffsetMeters: -0.25, stageIndex: 2);
+        g.AttachRadialSymmetry(orbTank, reg.Get("solar_panel"), symmetryCount: 2, verticalOffsetMeters: 0.0, baseAngleRad: AstroConstants.HalfPi, stageIndex: 2);
+        var orbEng = g.AttachStackBelow(orbTank, reg.Get("engine_terrier"), stageIndex: 2);
+
+        var decAsc = g.AttachStackBelow(orbEng, reg.Get("decoupler_stack_125"), stageIndex: 2);
+        var core1 = g.AttachStackBelow(decAsc, reg.Get("tank_fl800"), stageIndex: 3);
+        var core2 = g.AttachStackBelow(core1, reg.Get("tank_fl400"), stageIndex: 3);
+        g.AttachStackBelow(core2, reg.Get("engine_swivel"), stageIndex: 3);
+        g.AttachRadialSymmetry(core2, reg.Get("fin_stabilizer"), symmetryCount: 4, verticalOffsetMeters: -0.5, stageIndex: 3);
+
+        var radDecs = g.AttachRadialSymmetry(core1, reg.Get("decoupler_radial"), symmetryCount: 2, verticalOffsetMeters: -0.7, stageIndex: 3);
+        foreach (var rd in radDecs)
+        {
+            Vector3d outDir = new Vector3d(rd.LocalPosition.X, 0.0, rd.LocalPosition.Z).Normalized;
+            var srbDef = reg.Get("srb_hammer");
+            var srb = new PartInstance(srbDef)
+            {
+                ParentInstanceId = rd.InstanceId,
+                AttachmentMode = AttachmentMode.Radial,
+                LocalPosition = rd.LocalPosition + outDir * (rd.Definition.RadiusMeters + srbDef.RadiusMeters * 0.9),
+                LocalRotation = rd.LocalRotation,
+                StageIndex = 4
+            };
+            g.AddPart(srb);
+            g.AttachStackAbove(srb, reg.Get("nosecone_aero"), stageIndex: 4);
+        }
+
+        foreach (var p in g.Parts.Where(p => p.PartId == "engine_swivel"))
+            p.StageIndex = 4;
+
+        return g;
+    }
+
+    /// <summary>
+    /// Atmospheric turbofan delta-wing jet / spaceplane trainer designed for SPH &amp; Aurelia Runway takeoff.
+    /// </summary>
+    public static VesselGraph CreateAeroDartJet(PartRegistry reg)
+    {
+        var g = new VesselGraph { Name = "AeroDart Mk1 Jet" };
+        var pod = new PartInstance(reg.Get("pod_mk1")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        g.AddPart(pod);
+
+        g.AttachStackAbove(pod, reg.Get("nosecone_aero"), stageIndex: 0);
+        var body1 = g.AttachStackBelow(pod, reg.Get("tank_fl400"), stageIndex: 0);
+        g.AttachRadialSymmetry(body1, reg.Get("air_intake"), symmetryCount: 2, verticalOffsetMeters: 0.4, stageIndex: 0);
+        g.AttachRadialSymmetry(body1, reg.Get("wing_delta"), symmetryCount: 2, verticalOffsetMeters: -0.35, stageIndex: 0);
+        g.AttachRadialSymmetry(body1, reg.Get("elevon_control"), symmetryCount: 2, verticalOffsetMeters: -0.9, stageIndex: 0);
+        g.AttachRadialSymmetry(body1, reg.Get("wheel_gear"), symmetryCount: 2, verticalOffsetMeters: -0.4, baseAngleRad: AstroConstants.HalfPi, stageIndex: 0);
+        g.AttachStackBelow(body1, reg.Get("jet_whiplash"), stageIndex: 1);
+
+        return g;
+    }
 }

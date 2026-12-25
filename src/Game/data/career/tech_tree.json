@@ -1,0 +1,111 @@
+{
+  "nodes": [
+    {
+      "id": "start",
+      "name": "Start — Sounding Rockets",
+      "description": "Foundational crew capsule, solid rocket booster, parachute, fins, and basic stack decoupler.",
+      "tier": 0,
+      "scienceCost": 0.0,
+      "prerequisites": [],
+      "unlockedPartIds": [
+        "pod_mk1",
+        "srb_hammer",
+        "chute_mk1",
+        "fin_stabilizer",
+        "decoupler_stack_125",
+        "nosecone_aero"
+      ]
+    },
+    {
+      "id": "basic_rocketry",
+      "name": "Basic Liquid Rocketry",
+      "description": "Gimbaled liquid ascent engines and modular bipropellant tanks for reaching space.",
+      "tier": 1,
+      "scienceCost": 15.0,
+      "prerequisites": ["start"],
+      "unlockedPartIds": [
+        "tank_fl100",
+        "tank_fl400",
+        "engine_swivel",
+        "decoupler_radial"
+      ]
+    },
+    {
+      "id": "survivability",
+      "name": "Orbital Survivability & Science",
+      "description": "Ablative heat shields for orbital reentry, telemetry science bays, and solar power.",
+      "tier": 1,
+      "scienceCost": 20.0,
+      "prerequisites": ["start"],
+      "unlockedPartIds": [
+        "heatshield_125",
+        "science_bay",
+        "solar_panel",
+        "probe_octo"
+      ]
+    },
+    {
+      "id": "general_rocketry",
+      "name": "Orbital Propulsion",
+      "description": "High-efficiency vacuum upper-stage engines, long core tanks, and lunar landing legs.",
+      "tier": 2,
+      "scienceCost": 45.0,
+      "prerequisites": ["basic_rocketry", "survivability"],
+      "unlockedPartIds": [
+        "tank_fl800",
+        "engine_terrier",
+        "leg_lander"
+      ]
+    },
+    {
+      "id": "flight_control",
+      "name": "RCS & Flight Control",
+      "description": "6-DOF cold-gas RCS thrusters and pressurized monopropellant tanks for precision maneuvering.",
+      "tier": 2,
+      "scienceCost": 50.0,
+      "prerequisites": ["basic_rocketry"],
+      "unlockedPartIds": [
+        "rcs_quad_block",
+        "tank_mono_radial"
+      ]
+    },
+    {
+      "id": "orbital_rendezvous",
+      "name": "Orbital Docking & Stations",
+      "description": "Magnetic soft-capture docking rings for station assembly and orbital crew transfers.",
+      "tier": 3,
+      "scienceCost": 75.0,
+      "prerequisites": ["flight_control", "general_rocketry"],
+      "unlockedPartIds": [
+        "docking_port_jr"
+      ]
+    },
+    {
+      "id": "spaceplanes",
+      "name": "Aerodynamics & Spaceplanes",
+      "description": "Supersonic delta wings, elevons, air-breathing turbojets, intakes, and runway landing gear.",
+      "tier": 2,
+      "scienceCost": 55.0,
+      "prerequisites": ["basic_rocketry"],
+      "unlockedPartIds": [
+        "wing_delta",
+        "elevon_control",
+        "jet_whiplash",
+        "air_intake",
+        "wheel_gear"
+      ]
+    },
+    {
+      "id": "heavy_lift",
+      "name": "Heavy Lunar Lift",
+      "description": "2.5m Titan boosters and Atlas heavy engines built for crewed Selene and Mintaka expeditions.",
+      "tier": 3,
+      "scienceCost": 95.0,
+      "prerequisites": ["general_rocketry"],
+      "unlockedPartIds": [
+        "tank_jumbo25",
+        "engine_mainsail"
+      ]
+    }
+  ]
+}
