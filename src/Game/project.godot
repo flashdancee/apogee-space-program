@@ -1,0 +1,38 @@
+; Engine configuration file.
+; Apogee Space Program — Godot 4.8 (.NET / C#) + Jolt Physics
+
+config_version=5
+
+[application]
+
+config/name="Apogee Space Program"
+config/description="An open, 64-bit spiritual successor to Kerbal Space Program built with Godot 4.8 (.NET / C#) and Jolt Physics."
+run/main_scene="res://scenes/MainMenu.tscn"
+config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+
+[autoload]
+
+GameSession="*res://scripts/Autoload/GameSession.cs"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+
+[dotnet]
+
+project/assembly_name="ApogeeGame"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+3d/default_gravity=0.0
+3d/default_linear_damp=0.0
+3d/default_angular_damp=0.0
+common/physics_ticks_per_second=60
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.01, 0.015, 0.03, 1)

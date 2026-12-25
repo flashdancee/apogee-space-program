@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  simcore-tests:
+    name: SimCore 64-bit Physics & Orbital Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore & Build SimCore
+        run: dotnet build src/SimCore/SimCore.csproj --configuration Release
+
+      - name: Run SimCore Automated Tests
+        run: dotnet test tests/SimCore.Tests/SimCore.Tests.csproj --configuration Release --verbosity normal
+
+  godot-headless-check:
+    name: Godot 4.8 (.NET) Headless Build & Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Godot 4.8 (.NET) Linux
+        run: |
+          mkdir -p "$HOME/.local/godot"
+          curl -sSL "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_mono_linux_x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d "$HOME/.local/godot"
+          chmod +x "$HOME/.local/godot/Godot_v4.8-stable_mono_linux_x86_64/Godot_v4.8-stable_mono_linux.x86_64"
+          echo "$HOME/.local/godot/Godot_v4.8-stable_mono_linux_x86_64" >> "$GITHUB_PATH"
+
+      - name: Build Godot C# Assembly
+        run: dotnet build src/Game/ApogeeGame.csproj --configuration Debug
+
+      - name: Import Assets & Run Headless Smoke Test
+        run: |
+          Godot_v4.8-stable_mono_linux.x86_64 --headless --path src/Game --import --quit
+          Godot_v4.8-stable_mono_linux.x86_64 --headless --path src/Game --scene res://scenes/HeadlessSmokeTest.tscn --quit
