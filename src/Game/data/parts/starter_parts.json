@@ -385,8 +385,8 @@
       "hasTopNode": false,
       "hasBottomNode": true,
       "parachute": {
-        "semiDeployedAreaM2": 6.0,
-        "fullyDeployedAreaM2": 46.0,
+        "semiDeployedAreaM2": 28.0,
+        "fullyDeployedAreaM2": 260.0,
         "minDeployPressureAtm": 0.04,
         "fullDeployAltitudeAglM": 600.0,
         "maxSafeDeploySpeedMs": 320.0
