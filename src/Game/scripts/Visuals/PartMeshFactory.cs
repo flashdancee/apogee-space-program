@@ -1,0 +1,258 @@
+using Apogee.Game.Bridge;
+using Apogee.SimCore.Vessel;
+using Godot;
+
+namespace Apogee.Game.Visuals;
+
+/// <summary>
+/// Generates stylized, distinct multi-piece procedural 3D meshes, exhaust plumes, parachute canopies,
+/// and matching Jolt collision shapes for any PartDefinition loaded from JSON.
+/// </summary>
+public static class PartMeshFactory
+{
+    private static Shader? _plumeShader;
+
+    public sealed class PartVisualHandles
+    {
+        public required Node3D Root { get; init; }
+        public MeshInstance3D? PlumeMesh { get; set; }
+        public ShaderMaterial? PlumeMaterial { get; set; }
+        public Node3D? EngineBellPivot { get; set; }
+        public Node3D? ParachuteCanopy { get; set; }
+        public Node3D? LandingLegArm { get; set; }
+        public List<StandardMaterial3D> BodyMaterials { get; } = [];
+    }
+
+    public static PartVisualHandles BuildPartVisual(PartInstance part, bool includeFlightFx = true)
+    {
+        var def = part.Definition;
+        var root = new Node3D
+        {
+            Name = $"Part_{part.InstanceId}",
+            Position = part.LocalPosition.ToGodot(),
+            Quaternion = part.LocalRotation.ToGodot()
+        };
+
+        var handles = new PartVisualHandles { Root = root };
+
+        var mainMat = CreateMaterial(SimMathBridge.ToColor(def.ColorRgb), metallic: 0.28f, roughness: 0.42f);
+        var accentMat = CreateMaterial(SimMathBridge.ToColor(def.AccentColorRgb), metallic: 0.45f, roughness: 0.35f);
+        handles.BodyMaterials.Add(mainMat);
+        handles.BodyMaterials.Add(accentMat);
+
+        float rBot = (float)def.RadiusMeters;
+        float rTop = (float)def.TopRadiusMeters;
+        float h = (float)def.HeightMeters;
+
+        switch (def.Shape)
+        {
+            case "ConeFrustum":
+                AddCylinder(root, rTop, rBot, h, 24, mainMat, Vector3.Zero);
+                // Heat collar & cockpit viewport window
+                AddCylinder(root, rBot * 1.01f, rBot * 1.01f, h * 0.14f, 24, accentMat, new Vector3(0, -h * 0.42f, 0));
+                var windowMat = CreateMaterial(new Color(0.10f, 0.24f, 0.42f), metallic: 0.85f, roughness: 0.12f);
+                windowMat.EmissionEnabled = true;
+                windowMat.Emission = new Color(0.12f, 0.35f, 0.55f);
+                windowMat.EmissionEnergyMultiplier = 0.5f;
+                AddBox(root, new Vector3(rBot * 0.42f, h * 0.22f, 0.08f), windowMat, new Vector3(0, h * 0.06f, (rTop + rBot) * 0.48f));
+                break;
+
+            case "Octagon":
+                AddCylinder(root, rTop, rBot, h, 8, mainMat, Vector3.Zero);
+                AddCylinder(root, rTop * 0.72f, rTop * 0.72f, h * 1.06f, 8, accentMat, Vector3.Zero);
+                break;
+
+            case "EngineBell":
+                // Upper thrust plate / turbopump housing
+                AddCylinder(root, rTop, rTop * 0.88f, h * 0.36f, 20, accentMat, new Vector3(0, h * 0.32f, 0));
+                // Gimbaled bell nozzle
+                var bellPivot = new Node3D { Name = "EngineBellPivot", Position = new Vector3(0, h * 0.12f, 0) };
+                root.AddChild(bellPivot);
+                handles.EngineBellPivot = bellPivot;
+                AddCylinder(bellPivot, rBot * 0.32f, rBot * 0.88f, h * 0.64f, 20, mainMat, new Vector3(0, -h * 0.32f, 0));
+                if (includeFlightFx && def.Engine is not null)
+                    AttachPlume(bellPivot, handles, rBot * 0.78f, System.Math.Max(2.2f, (float)def.Engine.MaxThrustVacuumKN * 0.015f), new Vector3(0, -h * 0.65f, 0));
+                break;
+
+            case "SolidBooster":
+                AddCylinder(root, rTop, rBot, h * 0.86f, 20, mainMat, new Vector3(0, h * 0.06f, 0));
+                AddCylinder(root, rBot * 1.015f, rBot * 1.015f, h * 0.09f, 20, accentMat, new Vector3(0, h * 0.32f, 0));
+                AddCylinder(root, rBot * 1.015f, rBot * 1.015f, h * 0.09f, 20, accentMat, new Vector3(0, -h * 0.24f, 0));
+                AddCylinder(root, rBot * 0.38f, rBot * 0.68f, h * 0.16f, 18, accentMat, new Vector3(0, -h * 0.42f, 0));
+                if (includeFlightFx && def.Engine is not null)
+                    AttachPlume(root, handles, rBot * 0.62f, 4.2f, new Vector3(0, -h * 0.52f, 0));
+                break;
+
+            case "Ring":
+                AddCylinder(root, rTop, rBot, h, 24, mainMat, Vector3.Zero);
+                AddCylinder(root, rTop * 1.02f, rBot * 1.02f, h * 0.28f, 24, accentMat, Vector3.Zero);
+                break;
+
+            case "Cone":
+                AddCylinder(root, rTop, rBot, h, 20, mainMat, Vector3.Zero);
+                AddCylinder(root, rBot * 0.65f, rBot * 0.76f, h * 0.16f, 20, accentMat, new Vector3(0, -h * 0.18f, 0));
+                break;
+
+            case "Fin":
+                // Swept triangular delta stabilizer fin extending radially outward along +X
+                var finMesh = new PrismMesh { Size = new Vector3(rBot * 1.5f, h, 0.06f) };
+                var finMi = new MeshInstance3D { Mesh = finMesh, MaterialOverride = mainMat, Position = new Vector3(rBot * 0.35f, 0, 0) };
+                root.AddChild(finMi);
+                AddBox(root, new Vector3(rBot * 0.35f, h * 0.85f, 0.08f), accentMat, new Vector3(0.05f, 0, 0));
+                break;
+
+            case "Shield":
+                AddCylinder(root, rTop, rBot, h * 0.65f, 24, mainMat, new Vector3(0, h * 0.12f, 0));
+                AddCylinder(root, rBot, rBot * 0.72f, h * 0.38f, 24, accentMat, new Vector3(0, -h * 0.32f, 0));
+                break;
+
+            case "Dome":
+                AddCylinder(root, rTop, rBot, h, 18, mainMat, Vector3.Zero);
+                AddCylinder(root, rBot * 1.02f, rBot * 1.02f, h * 0.24f, 18, accentMat, new Vector3(0, -h * 0.36f, 0));
+                if (includeFlightFx && def.Parachute is not null)
+                    AttachParachuteCanopy(root, handles, h);
+                break;
+
+            case "Strut":
+                AddBox(root, new Vector3(0.16f, h * 0.42f, 0.16f), accentMat, new Vector3(0, h * 0.15f, 0));
+                var legArm = new Node3D { Name = "LandingLegArm", Position = new Vector3(0.04f, 0.0f, 0.0f) };
+                root.AddChild(legArm);
+                handles.LandingLegArm = legArm;
+                AddCylinder(legArm, 0.055f, 0.045f, h, 10, mainMat, new Vector3(0, -h * 0.45f, 0));
+                AddCylinder(legArm, 0.14f, 0.16f, 0.06f, 12, accentMat, new Vector3(0, -h * 0.96f, 0));
+                break;
+
+            case "Panel":
+                AddBox(root, new Vector3(0.10f, h * 0.45f, 0.22f), accentMat, Vector3.Zero);
+                AddBox(root, new Vector3(1.15f, h * 0.82f, 0.03f), mainMat, new Vector3(0.62f, 0, 0));
+                break;
+
+            case "Box":
+                AddBox(root, new Vector3(rBot * 1.4f, h, rBot * 1.4f), mainMat, Vector3.Zero);
+                AddBox(root, new Vector3(rBot * 1.5f, h * 0.25f, rBot * 1.5f), accentMat, Vector3.Zero);
+                break;
+
+            default: // Cylinder (Fuel tanks, science bay)
+                AddCylinder(root, rTop, rBot, h, 24, mainMat, Vector3.Zero);
+                // Crisp horizontal stripe bands so roll and staging seams read clearly
+                AddCylinder(root, rBot * 1.008f, rBot * 1.008f, System.Math.Min(0.18f, h * 0.14f), 24, accentMat, new Vector3(0, h * 0.36f, 0));
+                AddCylinder(root, rBot * 1.008f, rBot * 1.008f, System.Math.Min(0.18f, h * 0.14f), 24, accentMat, new Vector3(0, -h * 0.36f, 0));
+                break;
+        }
+
+        return handles;
+    }
+
+    /// <summary>
+    /// Creates a fast, rock-solid Jolt primitive CollisionShape3D matching this part inside a compound RigidBody3D.
+    /// </summary>
+    public static CollisionShape3D BuildCollisionShape(PartInstance part)
+    {
+        var def = part.Definition;
+        Shape3D shape = def.Shape switch
+        {
+            "Box" or "Fin" or "Panel" => new BoxShape3D
+            {
+                Size = new Vector3(
+                    System.Math.Max(0.12f, (float)def.RadiusMeters * 1.2f),
+                    System.Math.Max(0.12f, (float)def.HeightMeters),
+                    System.Math.Max(0.12f, (float)def.RadiusMeters * 0.6f))
+            },
+            _ => new CylinderShape3D
+            {
+                Radius = System.Math.Max(0.10f, (float)def.RadiusMeters),
+                Height = System.Math.Max(0.12f, (float)def.HeightMeters)
+            }
+        };
+
+        return new CollisionShape3D
+        {
+            Name = $"Col_{part.InstanceId}",
+            Shape = shape,
+            Position = part.LocalPosition.ToGodot(),
+            Quaternion = part.LocalRotation.ToGodot()
+        };
+    }
+
+    private static void AttachPlume(Node3D parent, PartVisualHandles handles, float radius, float length, Vector3 nozzleOffset)
+    {
+        _plumeShader ??= GD.Load<Shader>("res://shaders/plume.gdshader");
+        var mat = new ShaderMaterial { Shader = _plumeShader };
+        mat.SetShaderParameter("throttle", 0.0f);
+        mat.SetShaderParameter("vacuum_factor", 0.0f);
+
+        var cone = new CylinderMesh
+        {
+            TopRadius = radius * 0.85f,
+            BottomRadius = radius * 0.08f,
+            Height = length,
+            RadialSegments = 16,
+            Rings = 8,
+            CapTop = false,
+            CapBottom = false
+        };
+
+        var mi = new MeshInstance3D
+        {
+            Name = "ExhaustPlume",
+            Mesh = cone,
+            MaterialOverride = mat,
+            Position = nozzleOffset + new Vector3(0, -length * 0.5f, 0),
+            Visible = false,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+
+        parent.AddChild(mi);
+        handles.PlumeMesh = mi;
+        handles.PlumeMaterial = mat;
+    }
+
+    private static void AttachParachuteCanopy(Node3D parent, PartVisualHandles handles, float partHeight)
+    {
+        var canopyRoot = new Node3D
+        {
+            Name = "ParachuteCanopy",
+            Position = new Vector3(0, partHeight * 0.5f, 0),
+            Visible = false,
+            Scale = new Vector3(0.05f, 0.05f, 0.05f)
+        };
+
+        // Risers / shroud lines cone
+        var riserMat = CreateMaterial(new Color(0.85f, 0.85f, 0.82f), 0.1f, 0.8f);
+        AddCylinder(canopyRoot, 2.2f, 0.15f, 5.2f, 10, riserMat, new Vector3(0, 2.6f, 0));
+
+        // Orange-and-white striped main canopy dome
+        var domeMat = CreateMaterial(new Color(0.95f, 0.36f, 0.12f), 0.05f, 0.7f);
+        var dome = new SphereMesh { Radius = 3.2f, Height = 2.6f, RadialSegments = 18, Rings = 8, IsHemisphere = true };
+        var domeMi = new MeshInstance3D { Mesh = dome, MaterialOverride = domeMat, Position = new Vector3(0, 5.0f, 0) };
+        canopyRoot.AddChild(domeMi);
+
+        parent.AddChild(canopyRoot);
+        handles.ParachuteCanopy = canopyRoot;
+    }
+
+    private static void AddCylinder(Node3D parent, float topR, float botR, float height, int segs, Material mat, Vector3 pos)
+    {
+        var mesh = new CylinderMesh
+        {
+            TopRadius = topR,
+            BottomRadius = botR,
+            Height = height,
+            RadialSegments = segs
+        };
+        parent.AddChild(new MeshInstance3D { Mesh = mesh, MaterialOverride = mat, Position = pos });
+    }
+
+    private static void AddBox(Node3D parent, Vector3 size, Material mat, Vector3 pos)
+    {
+        var mesh = new BoxMesh { Size = size };
+        parent.AddChild(new MeshInstance3D { Mesh = mesh, MaterialOverride = mat, Position = pos });
+    }
+
+    public static StandardMaterial3D CreateMaterial(Color albedo, float metallic, float roughness) => new()
+    {
+        AlbedoColor = albedo,
+        Metallic = metallic,
+        Roughness = roughness
+    };
+}

@@ -1,0 +1,649 @@
+using Apogee.Game.Autoload;
+using Apogee.Game.Bridge;
+using Apogee.Game.Visuals;
+using Apogee.SimCore.Math;
+using Apogee.SimCore.Physics;
+using Apogee.SimCore.Vessel;
+using Godot;
+
+namespace Apogee.Game.Vab;
+
+/// <summary>
+/// Full 3D Vehicle Assembly Building (VAB) editor:
+/// - Categorized data-driven Part Palette
+/// - Stack Above / Stack Below / Radial Symmetry (1x..8x) attachment + vertical radial offset
+/// - Live 3D CoM, CoT, and CoL overlay markers
+/// - Interactive Staging Stack with live stage-by-stage Delta-V & TWR Engineer Report
+/// - Undo/Redo, .craft.json save/load, starter presets, and direct Launch to Aurelia Pad
+/// </summary>
+public partial class VabController : Node3D
+{
+    private VesselGraph _craft = null!;
+    private string? _selectedPartId;
+    private string _activeCategory = "All";
+    private string _attachMode = "StackBelow"; // StackBelow | StackAbove | Radial
+    private int _symmetryCount = 2;
+    private double _radialVerticalOffset = 0.0;
+    private int _newPartStage = 0;
+
+    private bool _showMarkers = true;
+    private readonly Stack<string> _undoStack = new();
+
+    // 3D scene nodes
+    private Node3D _vesselRoot = null!;
+    private Node3D _markersRoot = null!;
+    private Camera3D _camera = null!;
+    private float _camYaw = 0.55f;
+    private float _camPitch = 0.22f;
+    private float _camDist = 14.0f;
+    private float _camHeight = 2.0f;
+    private bool _orbitDragging;
+    private Vector2 _lastMouse;
+
+    // UI references
+    private LineEdit _craftNameEdit = null!;
+    private VBoxContainer _paletteList = null!;
+    private VBoxContainer _stageList = null!;
+    private VBoxContainer _partTreeList = null!;
+    private Label _summaryLabel = null!;
+    private Label _statusLabel = null!;
+    private Label _selectedPartLabel = null!;
+    private OptionButton _attachModeOption = null!;
+    private OptionButton _symmetryOption = null!;
+    private SpinBox _stageSpin = null!;
+    private SpinBox _radialYSpin = null!;
+
+    private readonly Dictionary<string, PartMeshFactory.PartVisualHandles> _visuals = new();
+
+    public override void _Ready()
+    {
+        var session = GameSession.Instance;
+        _craft = session.ActiveCraft?.Clone() ?? StarterCraftFactory.CreateOrbiter1(session.PartRegistry);
+        _selectedPartId = _craft.RootPartId;
+        _newPartStage = _craft.MaxStageIndex;
+
+        BuildHangarEnvironment();
+        BuildEditorUi();
+        RebuildVesselVisualsAndStats();
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton mb)
+        {
+            if (mb.ButtonIndex == MouseButton.Right)
+            {
+                _orbitDragging = mb.Pressed;
+                _lastMouse = mb.Position;
+            }
+            else if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
+            {
+                _camDist = Mathf.Clamp(_camDist * 0.88f, 3.0f, 65.0f);
+                UpdateCameraTransform();
+            }
+            else if (mb.ButtonIndex == MouseButton.WheelDown && mb.Pressed)
+            {
+                _camDist = Mathf.Clamp(_camDist * 1.12f, 3.0f, 65.0f);
+                UpdateCameraTransform();
+            }
+        }
+        else if (@event is InputEventMouseMotion mm && _orbitDragging)
+        {
+            Vector2 d = mm.Position - _lastMouse;
+            _lastMouse = mm.Position;
+            _camYaw -= d.X * 0.008f;
+            _camPitch = Mathf.Clamp(_camPitch + d.Y * 0.008f, -1.1f, 1.25f);
+            UpdateCameraTransform();
+        }
+        else if (@event is InputEventKey key && key.Pressed)
+        {
+            if (key.Keycode == Key.Z && key.CtrlPressed)
+                PerformUndo();
+            else if (key.Keycode == Key.Delete)
+                DeleteSelectedPart();
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        if (Input.IsKeyPressed(Key.W) && GetViewport().GuiGetFocusOwner() is not LineEdit)
+        {
+            _camHeight = Mathf.Clamp(_camHeight + dt * 7.5f, -20f, 35f);
+            UpdateCameraTransform();
+        }
+        if (Input.IsKeyPressed(Key.S) && GetViewport().GuiGetFocusOwner() is not LineEdit)
+        {
+            _camHeight = Mathf.Clamp(_camHeight - dt * 7.5f, -20f, 35f);
+            UpdateCameraTransform();
+        }
+    }
+
+    private void BuildHangarEnvironment()
+    {
+        var env = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = new Color(0.10f, 0.13f, 0.18f),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.55f, 0.62f, 0.72f),
+            AmbientLightEnergy = 0.65f
+        };
+        AddChild(new WorldEnvironment { Environment = env });
+
+        AddChild(new DirectionalLight3D
+        {
+            LightEnergy = 1.65f,
+            RotationDegrees = new Vector3(-42f, 38f, 0f)
+        });
+        AddChild(new DirectionalLight3D
+        {
+            LightEnergy = 0.55f,
+            LightColor = new Color(0.75f, 0.85f, 1.0f),
+            RotationDegrees = new Vector3(-20f, -135f, 0f)
+        });
+
+        // Stylized hangar floor + launch ring
+        var floorMat = PartMeshFactory.CreateMaterial(new Color(0.18f, 0.21f, 0.26f), 0.2f, 0.8f);
+        AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 24f, BottomRadius = 24f, Height = 0.4f, RadialSegments = 48 },
+            MaterialOverride = floorMat,
+            Position = new Vector3(0, -12.2f, 0)
+        });
+        var ringMat = PartMeshFactory.CreateMaterial(new Color(0.92f, 0.72f, 0.12f), 0.3f, 0.5f);
+        AddChild(new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 5.4f, OuterRadius = 5.8f },
+            MaterialOverride = ringMat,
+            Position = new Vector3(0, -11.98f, 0)
+        });
+
+        _vesselRoot = new Node3D { Name = "VesselRoot" };
+        AddChild(_vesselRoot);
+
+        _markersRoot = new Node3D { Name = "OverlayMarkers" };
+        AddChild(_markersRoot);
+
+        _camera = new Camera3D { Fov = 50.0f };
+        AddChild(_camera);
+        UpdateCameraTransform();
+    }
+
+    private void UpdateCameraTransform()
+    {
+        if (_camera is null) return;
+        var target = new Vector3(0, _camHeight, 0);
+        float x = _camDist * MathF.Cos(_camPitch) * MathF.Sin(_camYaw);
+        float y = _camDist * MathF.Sin(_camPitch);
+        float z = _camDist * MathF.Cos(_camPitch) * MathF.Cos(_camYaw);
+        _camera.Position = target + new Vector3(x, y, z);
+        _camera.LookAt(target, Vector3.Up);
+    }
+
+    private void BuildEditorUi()
+    {
+        var canvas = new CanvasLayer();
+        AddChild(canvas);
+
+        // Top toolbar
+        var topBar = CreatePanel(new Vector2(0, 0), new Vector2(1600, 56), new Color(0.06f, 0.08f, 0.13f, 0.94f));
+        topBar.SetAnchorsPreset(Control.LayoutPreset.TopWide);
+        canvas.AddChild(topBar);
+
+        var topRow = new HBoxContainer();
+        topRow.AddThemeConstantOverride("separation", 10);
+        topBar.AddChild(topRow);
+
+        AddBtn(topRow, "← Menu", () => GameSession.Instance.GoToMainMenu());
+
+        _craftNameEdit = new LineEdit { Text = _craft.Name, CustomMinimumSize = new Vector2(220, 32) };
+        _craftNameEdit.TextChanged += txt => _craft.Name = string.IsNullOrWhiteSpace(txt) ? "Untitled" : txt;
+        topRow.AddChild(_craftNameEdit);
+
+        AddBtn(topRow, "New Pod", ResetToPod);
+        AddBtn(topRow, "Hopper", () => LoadPreset("hopper"));
+        AddBtn(topRow, "Orbiter-1", () => LoadPreset("orbiter"));
+        AddBtn(topRow, "Lunar Lander", () => LoadPreset("lander"));
+        AddBtn(topRow, "Undo", PerformUndo);
+        AddBtn(topRow, "Save .craft", SaveCurrentCraft);
+
+        var markerBtn = new CheckButton { Text = "CoM/CoT/CoL", ButtonPressed = _showMarkers };
+        markerBtn.Toggled += on => { _showMarkers = on; _markersRoot.Visible = on; };
+        topRow.AddChild(markerBtn);
+
+        topRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+
+        var launchBtn = AddBtn(topRow, "LAUNCH TO PAD  ▶", () => GameSession.Instance.LaunchCraft(_craft));
+        launchBtn.Modulate = new Color(0.45f, 1.0f, 0.55f);
+
+        // Left Panel: Part Palette & Attachment Options
+        var leftPanel = CreatePanel(new Vector2(12, 66), new Vector2(360, 820), new Color(0.06f, 0.09f, 0.14f, 0.90f));
+        canvas.AddChild(leftPanel);
+
+        var leftVBox = new VBoxContainer();
+        leftVBox.AddThemeConstantOverride("separation", 8);
+        leftPanel.AddChild(leftVBox);
+
+        var palTitle = new Label { Text = "PART PALETTE (Click part to attach)" };
+        palTitle.AddThemeFontSizeOverride("font_size", 15);
+        leftVBox.AddChild(palTitle);
+
+        // Category filter buttons
+        var catWrap = new HFlowContainer();
+        string[] cats = ["All", "Command", "Fuel", "Propulsion", "Structural", "Aero", "Thermal", "Utility", "Science"];
+        foreach (string c in cats)
+        {
+            string captured = c;
+            AddBtn(catWrap, c, () => { _activeCategory = captured; RefreshPartPalette(); });
+        }
+        leftVBox.AddChild(catWrap);
+
+        // Attachment settings
+        var attachGrid = new GridContainer { Columns = 2 };
+        attachGrid.AddThemeConstantOverride("h_separation", 8);
+        attachGrid.AddThemeConstantOverride("v_separation", 4);
+        leftVBox.AddChild(attachGrid);
+
+        attachGrid.AddChild(new Label { Text = "Attach Mode:" });
+        _attachModeOption = new OptionButton();
+        _attachModeOption.AddItem("Stack Below");
+        _attachModeOption.AddItem("Stack Above");
+        _attachModeOption.AddItem("Radial Symmetry");
+        _attachModeOption.ItemSelected += idx => _attachMode = idx switch { 1 => "StackAbove", 2 => "Radial", _ => "StackBelow" };
+        attachGrid.AddChild(_attachModeOption);
+
+        attachGrid.AddChild(new Label { Text = "Symmetry:" });
+        _symmetryOption = new OptionButton();
+        int[] symChoices = [1, 2, 3, 4, 6, 8];
+        foreach (int s in symChoices) _symmetryOption.AddItem($"{s}x");
+        _symmetryOption.Selected = 1; // 2x default
+        _symmetryOption.ItemSelected += idx => _symmetryCount = symChoices[(int)idx];
+        attachGrid.AddChild(_symmetryOption);
+
+        attachGrid.AddChild(new Label { Text = "Radial Y Offset:" });
+        _radialYSpin = new SpinBox { MinValue = -3.0, MaxValue = 3.0, Step = 0.1, Value = 0.0 };
+        _radialYSpin.ValueChanged += v => _radialVerticalOffset = v;
+        attachGrid.AddChild(_radialYSpin);
+
+        attachGrid.AddChild(new Label { Text = "Assign Stage:" });
+        _stageSpin = new SpinBox { MinValue = 0, MaxValue = 12, Step = 1, Value = _newPartStage };
+        _stageSpin.ValueChanged += v => _newPartStage = (int)v;
+        attachGrid.AddChild(_stageSpin);
+
+        leftVBox.AddChild(new HSeparator());
+
+        var palScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        _paletteList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _paletteList.AddThemeConstantOverride("separation", 6);
+        palScroll.AddChild(_paletteList);
+        leftVBox.AddChild(palScroll);
+
+        // Right Panel: Engineer Δv Report, Part Tree Selection, Staging Stack
+        var rightPanel = CreatePanel(new Vector2(1218, 66), new Vector2(370, 820), new Color(0.06f, 0.09f, 0.14f, 0.90f));
+        rightPanel.SetAnchorsPreset(Control.LayoutPreset.TopRight);
+        rightPanel.OffsetLeft = -382;
+        rightPanel.OffsetRight = -12;
+        rightPanel.OffsetTop = 66;
+        rightPanel.OffsetBottom = 886;
+        canvas.AddChild(rightPanel);
+
+        var rightVBox = new VBoxContainer();
+        rightVBox.AddThemeConstantOverride("separation", 8);
+        rightPanel.AddChild(rightVBox);
+
+        var engTitle = new Label { Text = "ENGINEER REPORT & STAGING" };
+        engTitle.AddThemeFontSizeOverride("font_size", 15);
+        rightVBox.AddChild(engTitle);
+
+        _summaryLabel = new Label { Text = "Computing...", AutowrapMode = TextServer.AutowrapMode.Word };
+        _summaryLabel.AddThemeFontSizeOverride("font_size", 13);
+        _summaryLabel.AddThemeColorOverride("font_color", new Color(0.76f, 0.95f, 0.80f));
+        rightVBox.AddChild(_summaryLabel);
+
+        _selectedPartLabel = new Label { Text = "Selected: None", AutowrapMode = TextServer.AutowrapMode.Word };
+        _selectedPartLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.88f, 0.48f));
+        rightVBox.AddChild(_selectedPartLabel);
+
+        var selRow = new HBoxContainer();
+        AddBtn(selRow, "Stage ▲", () => AdjustSelectedPartStage(+1));
+        AddBtn(selRow, "Stage ▼", () => AdjustSelectedPartStage(-1));
+        AddBtn(selRow, "Delete Subtree", DeleteSelectedPart);
+        rightVBox.AddChild(selRow);
+
+        rightVBox.AddChild(new HSeparator());
+
+        var stageHdr = new Label { Text = "STAGES (High → Low Firing Order)" };
+        stageHdr.AddThemeFontSizeOverride("font_size", 13);
+        rightVBox.AddChild(stageHdr);
+
+        var stageScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 230) };
+        _stageList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        stageScroll.AddChild(_stageList);
+        rightVBox.AddChild(stageScroll);
+
+        rightVBox.AddChild(new HSeparator());
+
+        var treeHdr = new Label { Text = "VESSEL PARTS (Click to select parent)" };
+        treeHdr.AddThemeFontSizeOverride("font_size", 13);
+        rightVBox.AddChild(treeHdr);
+
+        var treeScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        _partTreeList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        treeScroll.AddChild(_partTreeList);
+        rightVBox.AddChild(treeScroll);
+
+        _statusLabel = new Label { Text = "Right-Drag: Orbit • W/S: Height • Scroll: Zoom • Ctrl+Z: Undo" };
+        _statusLabel.AddThemeFontSizeOverride("font_size", 12);
+        _statusLabel.AddThemeColorOverride("font_color", new Color(0.72f, 0.78f, 0.86f));
+        rightVBox.AddChild(_statusLabel);
+
+        RefreshPartPalette();
+    }
+
+    private void RefreshPartPalette()
+    {
+        foreach (Node child in _paletteList.GetChildren())
+            child.QueueFree();
+
+        var reg = GameSession.Instance.PartRegistry;
+        IEnumerable<PartDefinition> parts = _activeCategory == "All"
+            ? reg.All.OrderBy(p => p.Category).ThenBy(p => p.Name)
+            : reg.ByCategory(_activeCategory).OrderBy(p => p.Name);
+
+        foreach (var def in parts)
+        {
+            var captured = def;
+            string extra = def.Engine is { } eng
+                ? $" | {eng.MaxThrustVacuumKN:F0} kN • Isp {eng.IspSeaLevel:F0}/{eng.IspVacuum:F0}s"
+                : def.ResourceMassKg > 0
+                    ? $" | Prop {SimMathBridge.FormatMass(def.ResourceMassKg)}"
+                    : "";
+
+            var btn = new Button
+            {
+                Text = $"{def.Name}\n[{def.Category}] {SimMathBridge.FormatMass(def.WetMassKg)}{extra}",
+                Alignment = HorizontalAlignment.Left,
+                CustomMinimumSize = new Vector2(0, 44)
+            };
+            btn.AddThemeFontSizeOverride("font_size", 12);
+            btn.Pressed += () => AttachPartFromPalette(captured);
+            _paletteList.AddChild(btn);
+        }
+    }
+
+    private void AttachPartFromPalette(PartDefinition def)
+    {
+        PushUndo();
+
+        if (_craft.PartCount == 0)
+        {
+            var root = new PartInstance(def) { LocalPosition = Vector3d.Zero, StageIndex = _newPartStage };
+            _craft.AddPart(root);
+            _selectedPartId = root.InstanceId;
+            RebuildVesselVisualsAndStats();
+            return;
+        }
+
+        if (_selectedPartId is null || !_craft.TryGetPart(_selectedPartId, out var parent))
+            parent = _craft.RootPart!;
+
+        string mode = _attachMode;
+        if (def.CanSurfaceAttach && !def.HasTopNode && !def.HasBottomNode)
+            mode = "Radial";
+
+        if (mode == "Radial")
+        {
+            var added = _craft.AttachRadialSymmetry(parent, def, _symmetryCount, _radialVerticalOffset, 0.0, _newPartStage);
+            if (added.Count > 0)
+                _selectedPartId = added[0].InstanceId;
+            _statusLabel.Text = $"Attached {_symmetryCount}x {def.Name} radially to {parent.Definition.Name}.";
+        }
+        else if (mode == "StackAbove")
+        {
+            var added = _craft.AttachStackAbove(parent, def, _newPartStage);
+            _selectedPartId = added.InstanceId;
+            _statusLabel.Text = $"Stacked {def.Name} above {parent.Definition.Name}.";
+        }
+        else
+        {
+            var added = _craft.AttachStackBelow(parent, def, _newPartStage);
+            _selectedPartId = added.InstanceId;
+            _statusLabel.Text = $"Stacked {def.Name} below {parent.Definition.Name}.";
+        }
+
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void AdjustSelectedPartStage(int delta)
+    {
+        if (_selectedPartId is null || !_craft.TryGetPart(_selectedPartId, out var part))
+            return;
+        PushUndo();
+        int newStage = System.Math.Max(0, part.StageIndex + delta);
+        part.StageIndex = newStage;
+        if (part.SymmetryGroupId != 0)
+        {
+            foreach (var sym in _craft.Parts.Where(p => p.SymmetryGroupId == part.SymmetryGroupId))
+                sym.StageIndex = newStage;
+        }
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void DeleteSelectedPart()
+    {
+        if (_selectedPartId is null || string.Equals(_selectedPartId, _craft.RootPartId, StringComparison.OrdinalIgnoreCase))
+        {
+            _statusLabel.Text = "Cannot delete root part (use 'New Pod' to start over).";
+            return;
+        }
+
+        PushUndo();
+        if (_craft.TryGetPart(_selectedPartId, out var part) && part.SymmetryGroupId != 0)
+        {
+            int grp = part.SymmetryGroupId;
+            foreach (var sym in _craft.Parts.Where(p => p.SymmetryGroupId == grp).ToList())
+                _craft.RemoveSubtree(sym.InstanceId);
+        }
+        else
+        {
+            _craft.RemoveSubtree(_selectedPartId);
+        }
+
+        _selectedPartId = _craft.RootPartId;
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void ResetToPod()
+    {
+        PushUndo();
+        var reg = GameSession.Instance.PartRegistry;
+        _craft = new VesselGraph { Name = "Custom Rocket" };
+        var pod = new PartInstance(reg.Get("pod_mk1")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        _craft.AddPart(pod);
+        _selectedPartId = pod.InstanceId;
+        _craftNameEdit.Text = _craft.Name;
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void LoadPreset(string preset)
+    {
+        PushUndo();
+        var reg = GameSession.Instance.PartRegistry;
+        _craft = preset switch
+        {
+            "hopper" => StarterCraftFactory.CreateHopper(reg),
+            "lander" => StarterCraftFactory.CreateLunarLander(reg),
+            _ => StarterCraftFactory.CreateOrbiter1(reg)
+        };
+        _selectedPartId = _craft.RootPartId;
+        _craftNameEdit.Text = _craft.Name;
+        _statusLabel.Text = $"Loaded preset '{_craft.Name}'.";
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void SaveCurrentCraft()
+    {
+        try
+        {
+            string path = GameSession.Instance.SaveCraftToDisk(_craft);
+            _statusLabel.Text = $"Saved to {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            _statusLabel.Text = $"Save failed: {ex.Message}";
+        }
+    }
+
+    private void PushUndo()
+    {
+        _undoStack.Push(_craft.SerializeToJson());
+    }
+
+    private void PerformUndo()
+    {
+        if (_undoStack.Count == 0) return;
+        string prev = _undoStack.Pop();
+        _craft = VesselGraph.DeserializeFromJson(prev, GameSession.Instance.PartRegistry);
+        _selectedPartId = _craft.RootPartId;
+        _craftNameEdit.Text = _craft.Name;
+        _statusLabel.Text = "Undid last edit.";
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void RebuildVesselVisualsAndStats()
+    {
+        GameSession.Instance.ActiveCraft = _craft;
+
+        foreach (Node c in _vesselRoot.GetChildren()) c.QueueFree();
+        foreach (Node c in _markersRoot.GetChildren()) c.QueueFree();
+        _visuals.Clear();
+
+        var massProps = CompoundBodySolver.Compute(_craft);
+        // Position rocket cleanly above hangar floor
+        float liftY = -11.8f - (float)massProps.LowestPointLocalY;
+        _vesselRoot.Position = new Vector3(0, liftY, 0);
+        _markersRoot.Position = _vesselRoot.Position;
+
+        foreach (var part in _craft.Parts)
+        {
+            var handles = PartMeshFactory.BuildPartVisual(part, includeFlightFx: false);
+            if (string.Equals(part.InstanceId, _selectedPartId, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var mat in handles.BodyMaterials)
+                {
+                    mat.EmissionEnabled = true;
+                    mat.Emission = new Color(0.25f, 0.55f, 0.95f);
+                    mat.EmissionEnergyMultiplier = 0.55f;
+                }
+            }
+            _vesselRoot.AddChild(handles.Root);
+            _visuals[part.InstanceId] = handles;
+        }
+
+        // Overlay markers: CoM (Yellow), CoT (Magenta), CoL (Cyan)
+        AddMarkerSphere(massProps.CenterOfMassLocal.ToGodot(), 0.42f, new Color(1.0f, 0.85f, 0.12f));
+        AddMarkerSphere(massProps.CenterOfThrustLocal.ToGodot(), 0.34f, new Color(0.95f, 0.25f, 0.85f));
+        AddMarkerSphere(massProps.CenterOfLiftLocal.ToGodot(), 0.32f, new Color(0.18f, 0.85f, 1.0f));
+        _markersRoot.Visible = _showMarkers;
+
+        // Center camera vertically on rocket mid-height
+        _camHeight = liftY + (float)((massProps.LowestPointLocalY + massProps.HighestPointLocalY) * 0.5);
+        UpdateCameraTransform();
+
+        // Update Engineer Report & Delta-V UI
+        var dv = DeltaVCalculator.Compute(_craft);
+        double firstTwr = dv.Stages.FirstOrDefault(s => s.ActiveEngineCount > 0)?.TwrSeaLevel ?? 0.0;
+        string stability = massProps.CenterOfLiftLocal.Y <= massProps.CenterOfMassLocal.Y
+            ? "Aerodynamically Stable (CoL ≤ CoM)"
+            : "WARNING: CoL ahead of CoM (add lower fins)";
+
+        _summaryLabel.Text =
+            $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  Dry: {SimMathBridge.FormatMass(dv.DryMassKg)}\n" +
+            $"Total Δv: {dv.TotalDeltaVVacuum:F0} m/s (Vac)  /  {dv.TotalDeltaVSeaLevel:F0} m/s (SL)\n" +
+            $"Liftoff TWR (Aurelia SL): {firstTwr:F2}   •   {stability}";
+
+        if (_selectedPartId is not null && _craft.TryGetPart(_selectedPartId, out var sel))
+            _selectedPartLabel.Text = $"Selected: {sel.Definition.Name} (Stage {sel.StageIndex})";
+        else
+            _selectedPartLabel.Text = "Selected: None";
+
+        // Populate Stages List
+        foreach (Node c in _stageList.GetChildren()) c.QueueFree();
+        foreach (var st in dv.Stages)
+        {
+            var lbl = new Label
+            {
+                Text = $"Stage {st.StageIndex}: Δv {st.DeltaVVacuum:F0} m/s (SL {st.DeltaVSeaLevel:F0}) | TWR {st.TwrSeaLevel:F2}/{st.TwrVacuum:F2} | {st.BurnTimeSeconds:F0}s",
+                AutowrapMode = TextServer.AutowrapMode.Word
+            };
+            lbl.AddThemeFontSizeOverride("font_size", 12);
+            lbl.AddThemeColorOverride("font_color", st.DeltaVVacuum > 0 ? new Color(0.88f, 0.94f, 1.0f) : new Color(0.65f, 0.70f, 0.76f));
+            _stageList.AddChild(lbl);
+        }
+
+        // Populate Clickable Part Tree
+        foreach (Node c in _partTreeList.GetChildren()) c.QueueFree();
+        foreach (var part in _craft.Parts.OrderByDescending(p => p.LocalPosition.Y))
+        {
+            string id = part.InstanceId;
+            bool isSel = string.Equals(id, _selectedPartId, StringComparison.OrdinalIgnoreCase);
+            var btn = new Button
+            {
+                Text = $"{(isSel ? "▶ " : "")}[S{part.StageIndex}] {part.Definition.Name} ({part.AttachmentMode})",
+                Alignment = HorizontalAlignment.Left
+            };
+            btn.AddThemeFontSizeOverride("font_size", 12);
+            btn.Pressed += () => { _selectedPartId = id; RebuildVesselVisualsAndStats(); };
+            _partTreeList.AddChild(btn);
+        }
+    }
+
+    private void AddMarkerSphere(Vector3 localPos, float radius, Color color)
+    {
+        var mat = new StandardMaterial3D
+        {
+            AlbedoColor = color,
+            EmissionEnabled = true,
+            Emission = color,
+            EmissionEnergyMultiplier = 1.4f,
+            NoDepthTest = true,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        _markersRoot.AddChild(new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = radius, Height = radius * 2f },
+            MaterialOverride = mat,
+            Position = localPos
+        });
+    }
+
+    private static PanelContainer CreatePanel(Vector2 pos, Vector2 size, Color bg)
+    {
+        var p = new PanelContainer { Position = pos, CustomMinimumSize = size, Size = size };
+        var sb = new StyleBoxFlat
+        {
+            BgColor = bg,
+            BorderColor = new Color(0.24f, 0.42f, 0.68f, 0.5f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            ContentMarginLeft = 10,
+            ContentMarginRight = 10,
+            ContentMarginTop = 8,
+            ContentMarginBottom = 8
+        };
+        p.AddThemeStyleboxOverride("panel", sb);
+        return p;
+    }
+
+    private static Button AddBtn(Container parent, string text, Action onPressed)
+    {
+        var b = new Button { Text = text };
+        b.AddThemeFontSizeOverride("font_size", 12);
+        b.Pressed += onPressed;
+        parent.AddChild(b);
+        return b;
+    }
+}
