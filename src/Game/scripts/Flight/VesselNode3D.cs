@@ -74,7 +74,7 @@ public partial class VesselNode3D : RigidBody3D
     /// Updates engine plumes (expanding in vacuum!), gimbal visual angle, parachute canopies,
     /// landing leg extension, and blackbody reentry thermal glow across every part.
     /// </summary>
-    public void UpdatePartVisuals(double pressureAtm, Vector3d controlCmdLocal, bool landingLegsDeployed, float dt)
+    public void UpdatePartVisuals(double pressureAtm, Vector3d controlCmdLocal, bool landingLegsDeployed, float dt, bool rcsFiring = false)
     {
         float vacFactor = (float)System.Math.Clamp(1.0 - pressureAtm, 0.0, 1.0);
 
@@ -82,6 +82,10 @@ public partial class VesselNode3D : RigidBody3D
         {
             if (!_partVisuals.TryGetValue(part.InstanceId, out var h))
                 continue;
+
+            // 0. RCS cold-gas thruster puffs
+            if (h.RcsPuffRoot is not null)
+                h.RcsPuffRoot.Visible = rcsFiring;
 
             // 1. Engine exhaust plume & gimbal deflection
             if (h.PlumeMesh is not null && h.PlumeMaterial is not null)

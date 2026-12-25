@@ -196,17 +196,30 @@ public partial class VabController : Node3D
         topBar.AddChild(topRow);
 
         AddBtn(topRow, "← Menu", () => GameSession.Instance.GoToMainMenu());
+        AddBtn(topRow, "R&D", () => GameSession.Instance.GoToMissionControl());
 
-        _craftNameEdit = new LineEdit { Text = _craft.Name, CustomMinimumSize = new Vector2(220, 32) };
+        _craftNameEdit = new LineEdit { Text = _craft.Name, CustomMinimumSize = new Vector2(180, 32) };
         _craftNameEdit.TextChanged += txt => _craft.Name = string.IsNullOrWhiteSpace(txt) ? "Untitled" : txt;
         topRow.AddChild(_craftNameEdit);
 
-        AddBtn(topRow, "New Pod", ResetToPod);
+        AddBtn(topRow, "Pod", ResetToPod);
         AddBtn(topRow, "Hopper", () => LoadPreset("hopper"));
-        AddBtn(topRow, "Orbiter-1", () => LoadPreset("orbiter"));
-        AddBtn(topRow, "Lunar Lander", () => LoadPreset("lander"));
+        AddBtn(topRow, "Orbiter", () => LoadPreset("orbiter"));
+        AddBtn(topRow, "Docking", () => LoadPreset("docking"));
+        AddBtn(topRow, "Lander", () => LoadPreset("lander"));
+        AddBtn(topRow, "AeroJet", () => LoadPreset("jet"));
         AddBtn(topRow, "Undo", PerformUndo);
-        AddBtn(topRow, "Save .craft", SaveCurrentCraft);
+        AddBtn(topRow, "Save", SaveCurrentCraft);
+
+        var sphBtn = new CheckButton { Text = "SPH Runway", ButtonPressed = GameSession.Instance.LaunchFromRunway };
+        Button launchBtn = null!;
+        sphBtn.Toggled += on =>
+        {
+            GameSession.Instance.LaunchFromRunway = on;
+            if (launchBtn is not null)
+                launchBtn.Text = on ? "LAUNCH RUNWAY  ✈" : "LAUNCH TO PAD  ▶";
+        };
+        topRow.AddChild(sphBtn);
 
         var markerBtn = new CheckButton { Text = "CoM/CoT/CoL", ButtonPressed = _showMarkers };
         markerBtn.Toggled += on => { _showMarkers = on; _markersRoot.Visible = on; };
@@ -214,7 +227,10 @@ public partial class VabController : Node3D
 
         topRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
 
-        var launchBtn = AddBtn(topRow, "LAUNCH TO PAD  ▶", () => GameSession.Instance.LaunchCraft(_craft));
+        launchBtn = AddBtn(
+            topRow,
+            GameSession.Instance.LaunchFromRunway ? "LAUNCH RUNWAY  ✈" : "LAUNCH TO PAD  ▶",
+            () => GameSession.Instance.LaunchCraft(_craft, GameSession.Instance.LaunchFromRunway));
         launchBtn.Modulate = new Color(0.45f, 1.0f, 0.55f);
 
         // Left Panel: Part Palette & Attachment Options
@@ -231,7 +247,7 @@ public partial class VabController : Node3D
 
         // Category filter buttons
         var catWrap = new HFlowContainer();
-        string[] cats = ["All", "Command", "Fuel", "Propulsion", "Structural", "Aero", "Thermal", "Utility", "Science"];
+        string[] cats = ["All", "Command", "Fuel", "Propulsion", "Control", "Structural", "Aero", "Thermal", "Utility", "Science"];
         foreach (string c in cats)
         {
             string captured = c;
@@ -346,7 +362,8 @@ public partial class VabController : Node3D
         foreach (Node child in _paletteList.GetChildren())
             child.QueueFree();
 
-        var reg = GameSession.Instance.PartRegistry;
+        var session = GameSession.Instance;
+        var reg = session.PartRegistry;
         IEnumerable<PartDefinition> parts = _activeCategory == "All"
             ? reg.All.OrderBy(p => p.Category).ThenBy(p => p.Name)
             : reg.ByCategory(_activeCategory).OrderBy(p => p.Name);
@@ -354,6 +371,7 @@ public partial class VabController : Node3D
         foreach (var def in parts)
         {
             var captured = def;
+            bool unlocked = session.TechTree.IsPartUnlocked(def.Id, session.IsSandboxMode);
             string extra = def.Engine is { } eng
                 ? $" | {eng.MaxThrustVacuumKN:F0} kN • Isp {eng.IspSeaLevel:F0}/{eng.IspVacuum:F0}s"
                 : def.ResourceMassKg > 0
@@ -362,9 +380,12 @@ public partial class VabController : Node3D
 
             var btn = new Button
             {
-                Text = $"{def.Name}\n[{def.Category}] {SimMathBridge.FormatMass(def.WetMassKg)}{extra}",
+                Text = unlocked
+                    ? $"{def.Name}  (${def.CostFunds:N0})\n[{def.Category}] {SimMathBridge.FormatMass(def.WetMassKg)}{extra}"
+                    : $"🔒 {def.Name} (Research in R&D)\n[{def.Category}] Locked in Career Mode",
                 Alignment = HorizontalAlignment.Left,
-                CustomMinimumSize = new Vector2(0, 44)
+                CustomMinimumSize = new Vector2(0, 44),
+                Disabled = !unlocked
             };
             btn.AddThemeFontSizeOverride("font_size", 12);
             btn.Pressed += () => AttachPartFromPalette(captured);
@@ -434,7 +455,7 @@ public partial class VabController : Node3D
     {
         if (_selectedPartId is null || string.Equals(_selectedPartId, _craft.RootPartId, StringComparison.OrdinalIgnoreCase))
         {
-            _statusLabel.Text = "Cannot delete root part (use 'New Pod' to start over).";
+            _statusLabel.Text = "Cannot delete root part (use 'Pod' to start over).";
             return;
         }
 
@@ -474,8 +495,11 @@ public partial class VabController : Node3D
         {
             "hopper" => StarterCraftFactory.CreateHopper(reg),
             "lander" => StarterCraftFactory.CreateLunarLander(reg),
+            "docking" => StarterCraftFactory.CreateOrbitalShuttle(reg),
+            "jet" => StarterCraftFactory.CreateAeroDartJet(reg),
             _ => StarterCraftFactory.CreateOrbiter1(reg)
         };
+        GameSession.Instance.LaunchFromRunway = preset == "jet";
         _selectedPartId = _craft.RootPartId;
         _craftNameEdit.Text = _craft.Name;
         _statusLabel.Text = $"Loaded preset '{_craft.Name}'.";
@@ -555,13 +579,16 @@ public partial class VabController : Node3D
         var dv = DeltaVCalculator.Compute(_craft);
         double firstTwr = dv.Stages.FirstOrDefault(s => s.ActiveEngineCount > 0)?.TwrSeaLevel ?? 0.0;
         string stability = massProps.CenterOfLiftLocal.Y <= massProps.CenterOfMassLocal.Y
-            ? "Aerodynamically Stable (CoL ≤ CoM)"
-            : "WARNING: CoL ahead of CoM (add lower fins)";
+            ? "Stable (CoL ≤ CoM)"
+            : "WARN: CoL ahead of CoM";
+        string budget = GameSession.Instance.IsSandboxMode
+            ? $"Cost: ${_craft.TotalCostFunds:N0} (Sandbox)"
+            : $"Cost: ${_craft.TotalCostFunds:N0} / Funds: ${GameSession.Instance.Funds:N0}";
 
         _summaryLabel.Text =
-            $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  Dry: {SimMathBridge.FormatMass(dv.DryMassKg)}\n" +
+            $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  {budget}\n" +
             $"Total Δv: {dv.TotalDeltaVVacuum:F0} m/s (Vac)  /  {dv.TotalDeltaVSeaLevel:F0} m/s (SL)\n" +
-            $"Liftoff TWR (Aurelia SL): {firstTwr:F2}   •   {stability}";
+            $"Liftoff TWR: {firstTwr:F2}   •   {stability}";
 
         if (_selectedPartId is not null && _craft.TryGetPart(_selectedPartId, out var sel))
             _selectedPartLabel.Text = $"Selected: {sel.Definition.Name} (Stage {sel.StageIndex})";

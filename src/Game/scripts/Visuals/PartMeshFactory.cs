@@ -20,6 +20,7 @@ public static class PartMeshFactory
         public Node3D? EngineBellPivot { get; set; }
         public Node3D? ParachuteCanopy { get; set; }
         public Node3D? LandingLegArm { get; set; }
+        public Node3D? RcsPuffRoot { get; set; }
         public List<StandardMaterial3D> BodyMaterials { get; } = [];
     }
 
@@ -88,6 +89,80 @@ public static class PartMeshFactory
                 AddCylinder(root, rTop * 1.02f, rBot * 1.02f, h * 0.28f, 24, accentMat, Vector3.Zero);
                 break;
 
+            case "DockingRing":
+                AddCylinder(root, rTop, rBot, h * 0.75f, 24, mainMat, new Vector3(0, -h * 0.12f, 0));
+                root.AddChild(new MeshInstance3D
+                {
+                    Mesh = new TorusMesh { InnerRadius = rTop * 0.72f, OuterRadius = rTop * 0.96f },
+                    MaterialOverride = accentMat,
+                    Position = new Vector3(0, h * 0.36f, 0)
+                });
+                AddCylinder(root, rTop * 0.52f, rTop * 0.56f, h * 0.22f, 16, accentMat, new Vector3(0, h * 0.26f, 0));
+                break;
+
+            case "RcsBlock":
+                AddBox(root, new Vector3(0.22f, 0.20f, 0.22f), mainMat, Vector3.Zero);
+                AddCylinder(root, 0.04f, 0.06f, 0.12f, 10, accentMat, new Vector3(0.12f, 0.12f, 0));
+                AddCylinder(root, 0.06f, 0.04f, 0.12f, 10, accentMat, new Vector3(0.12f, -0.12f, 0));
+                if (includeFlightFx)
+                {
+                    var puffRoot = new Node3D { Name = "RcsPuffs", Visible = false };
+                    var puffMat = new StandardMaterial3D
+                    {
+                        AlbedoColor = new Color(0.75f, 0.94f, 1.0f, 0.75f),
+                        EmissionEnabled = true,
+                        Emission = new Color(0.65f, 0.92f, 1.0f),
+                        EmissionEnergyMultiplier = 1.6f,
+                        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+                    };
+                    AddCylinder(puffRoot, 0.04f, 0.16f, 0.85f, 8, puffMat, new Vector3(0.45f, 0, 0));
+                    root.AddChild(puffRoot);
+                    handles.RcsPuffRoot = puffRoot;
+                }
+                break;
+
+            case "SphereTank":
+                root.AddChild(new MeshInstance3D
+                {
+                    Mesh = new SphereMesh { Radius = rBot, Height = rBot * 2f, RadialSegments = 18, Rings = 10 },
+                    MaterialOverride = mainMat
+                });
+                AddCylinder(root, rBot * 1.03f, rBot * 1.03f, 0.08f, 18, accentMat, Vector3.Zero);
+                break;
+
+            case "Wing":
+                // Swept lifting delta wing extending radially outward along +X, thin along Z
+                var wingMesh = new PrismMesh { Size = new Vector3(rBot * 1.6f, h, 0.10f) };
+                root.AddChild(new MeshInstance3D { Mesh = wingMesh, MaterialOverride = mainMat, Position = new Vector3(rBot * 0.62f, 0, 0) });
+                AddBox(root, new Vector3(rBot * 0.28f, h * 0.92f, 0.12f), accentMat, new Vector3(0.08f, 0, 0));
+                break;
+
+            case "Elevon":
+                AddBox(root, new Vector3(rBot * 1.25f, h, 0.08f), mainMat, new Vector3(rBot * 0.45f, 0, 0));
+                AddBox(root, new Vector3(rBot * 1.26f, h * 0.25f, 0.09f), accentMat, new Vector3(rBot * 0.45f, -h * 0.35f, 0));
+                break;
+
+            case "Intake":
+                AddCylinder(root, rTop * 0.85f, rBot, h, 14, mainMat, Vector3.Zero);
+                AddCylinder(root, rTop * 0.72f, rTop * 0.72f, 0.12f, 14, accentMat, new Vector3(0, h * 0.48f, 0));
+                break;
+
+            case "WheelGear":
+                AddBox(root, new Vector3(0.24f, 0.32f, 0.24f), mainMat, new Vector3(0, 0.2f, 0));
+                var gearArm = new Node3D { Name = "LandingLegArm", Position = new Vector3(0, 0.05f, 0) };
+                root.AddChild(gearArm);
+                handles.LandingLegArm = gearArm;
+                AddCylinder(gearArm, 0.05f, 0.05f, h * 0.75f, 10, mainMat, new Vector3(0, -h * 0.35f, 0));
+                gearArm.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.22f, Height = 0.16f, RadialSegments = 16 },
+                    MaterialOverride = accentMat,
+                    Position = new Vector3(0, -h * 0.78f, 0),
+                    RotationDegrees = new Vector3(0, 0, 90)
+                });
+                break;
+
             case "Cone":
                 AddCylinder(root, rTop, rBot, h, 20, mainMat, Vector3.Zero);
                 AddCylinder(root, rBot * 0.65f, rBot * 0.76f, h * 0.16f, 20, accentMat, new Vector3(0, -h * 0.18f, 0));
@@ -151,13 +226,14 @@ public static class PartMeshFactory
         var def = part.Definition;
         Shape3D shape = def.Shape switch
         {
-            "Box" or "Fin" or "Panel" => new BoxShape3D
+            "Box" or "Fin" or "Panel" or "Wing" or "Elevon" or "RcsBlock" => new BoxShape3D
             {
                 Size = new Vector3(
                     System.Math.Max(0.12f, (float)def.RadiusMeters * 1.2f),
                     System.Math.Max(0.12f, (float)def.HeightMeters),
-                    System.Math.Max(0.12f, (float)def.RadiusMeters * 0.6f))
+                    System.Math.Max(0.12f, (float)def.RadiusMeters * 0.4f))
             },
+            "SphereTank" => new SphereShape3D { Radius = System.Math.Max(0.12f, (float)def.RadiusMeters) },
             _ => new CylinderShape3D
             {
                 Radius = System.Math.Max(0.10f, (float)def.RadiusMeters),

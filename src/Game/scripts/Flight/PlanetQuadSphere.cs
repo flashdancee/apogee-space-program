@@ -183,6 +183,26 @@ public partial class PlanetQuadSphere : Node3D
             MaterialOverride = towerMat,
             Position = new Vector3(9.2f, 18f, 0)
         });
+
+        // Aurelia Space Center 1,400m Asphalt Runway stretching Eastward (-Z local) beside the pad
+        var asphaltMat = Visuals.PartMeshFactory.CreateMaterial(new Color(0.15f, 0.16f, 0.18f), 0.08f, 0.92f);
+        var stripeMat = Visuals.PartMeshFactory.CreateMaterial(new Color(0.95f, 0.96f, 0.98f), 0.05f, 0.6f);
+        var runway = new Node3D { Name = "AureliaRunway", Position = new Vector3(58f, -0.4f, -660f) };
+        _launchpadRoot.AddChild(runway);
+        runway.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(42f, 1.0f, 1400f) },
+            MaterialOverride = asphaltMat
+        });
+        for (int s = -640; s <= 640; s += 80)
+        {
+            runway.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(1.4f, 0.08f, 32f) },
+                MaterialOverride = stripeMat,
+                Position = new Vector3(0, 0.52f, s)
+            });
+        }
     }
 
     /// <summary>

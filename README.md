@@ -7,10 +7,11 @@ An open, moddable, **64-bit spiritual successor to Kerbal Space Program** built 
 - **Zero Space Kraken (64-bit `SimCore`)**: All orbital mechanics, Keplerian elements, patched conics, Sphere of Influence (SoI) transitions, and maneuver nodes live in a pure 64-bit `double` C# library (`src/SimCore`) completely decoupled from the 3D engine.
 - **No Wobbly Noodle Rockets**: Contiguous rocket stages are simulated as a **single compound Jolt `RigidBody3D`** with dynamically computed Center of Mass and composite Moment of Inertia tensor (Parallel Axis Theorem), paired with an analytical structural stress & G-load model. Decoupling cleanly splits the vessel graph into independent rigid bodies.
 - **Data-Driven & Moddable from Day One**: Every rocket part (`src/Game/data/parts/*.json`), celestial body (`src/Game/data/bodies/starter_system.json`), science experiment (`src/Game/data/science/experiments.json`), and craft preset (`src/Game/data/crafts/*.craft.json`) is plain JSON.
-- **Complete Launch → Orbit → Moon → Return Loop**:
-  - **Vehicle Assembly Building (VAB)**: 3D snap-node building, 1x–8x radial symmetry, CoM/CoT/CoL overlays, live stage-by-stage Δv & TWR calculator, drag/reorder staging, `.craft.json` save/load, and 3 starter rockets (*Hopper*, *Orbiter-1*, *Lunar Lander*).
-  - **Flight Scene**: Floating origin recentering, procedural quadtree cube-sphere planetary terrain, Rayleigh/Mie atmospheric limb scattering shader, 3D **NavBall** with orbital/maneuver markers, 3-axis PID **SAS** flight computer, vacuum-expanding exhaust plumes, reentry heating & ablative heat shields, parachutes, landing legs, and QuickSave/QuickLoad (`F5`/`F9`).
-  - **3D Map View & Maneuver Nodes**: Seamless toggle (`M`), analytical conic orbit trajectories, patched-conic Moon encounter prediction, interactive 6-axis Maneuver Node gizmo with burn-time countdown, On-Rails Time Warp (`1x`–`100,000x`), and Science & Mission Recovery.
+- **Complete Orbital & Spaceplane Operations (Milestones 1 & 2)**:
+  - **VAB & Spaceplane Hangar (SPH)**: 27 moddable JSON parts, 1x–8x radial symmetry, CoM/CoT/CoL overlays, live stage-by-stage Δv/TWR & cost readout, Career tech-tree gating, and 5 starter crafts (*Hopper*, *Orbiter-1*, *Gemini Docking Shuttle*, *Selene Explorer III*, and *AeroDart Mk1 Jet*).
+  - **Flight Scene & Procedural Spaceflight Audio**: Floating origin, procedural planetary terrain + Aurelia Launchpad & 1,400 m Runway, lifting-wing airfoil & air-breathing jet physics, real-time procedural DSP audio (`AudioStreamGenerator`), 3D **NavBall** with orbital/maneuver/target rendezvous markers, PID **SAS**, 6-DOF **RCS** translation, live **Apogee Station Alpha** orbital docking & undocking, reentry heating & ablative heat shields, parachutes, and QuickSave/QuickLoad (`F5`/`F9`).
+  - **3D Astronaut EVA & Career Mode**: Step out on EVA (`V`), hop across low-gravity moons or fly orbital MMU jetpacks, plant persistent 3D expedition flags (`F`), complete auto-verified Career **Contracts**, and unlock the 8-node **R&D Tech Tree** in Mission Control.
+  - **3D Map View & Maneuver Nodes**: Seamless toggle (`M`), analytical multi-patch conic trajectories, Moon encounter prediction, interactive 6-axis Maneuver Node planner, and On-Rails Time Warp (`1x`–`100,000x`).
 
 ## Starter Solar System (1/10th Scale)
 
@@ -34,7 +35,7 @@ dotnet test SpaceProgram.sln --configuration Release
 
 ### Run the Game
 1. Open **Godot 4.8 (.NET)** and import `src/Game/project.godot`.
-2. Press **F5** (Build & Run) to launch into the Main Menu, VAB, or starter crafts.
+2. Press **F5** (Build & Run) to launch into the Main Menu, Mission Control / R&D, VAB/SPH, or starter crafts.
 
 ### Headless Smoke Verification (Linux/CI)
 ```bash
@@ -43,18 +44,18 @@ godot --headless --path src/Game --import --quit
 godot --headless --path src/Game res://scenes/HeadlessSmokeTest.tscn
 ```
 
-## Flight Controls
+## Flight, RCS & EVA Controls
 
 | Input | Action |
 | :--- | :--- |
-| `W` / `S` | Pitch down / up |
-| `A` / `D` | Yaw left / right |
-| `Q` / `E` | Roll left / right |
-| `Shift` / `Ctrl` | Throttle up / down |
-| `Z` / `X` | Full throttle / Cut throttle |
-| `Space` | Activate next stage |
+| `W` / `S` / `A` / `D` / `Q` / `E` | Pitch / Yaw / Roll attitude (or EVA walk/jetpack) |
+| `Shift` / `Ctrl` / `Z` / `X` | Throttle up / down / full / cut (or EVA jetpack up/down) |
+| `Space` | Activate next stage (or EVA surface jump) |
 | `T` | Toggle SAS Stability Assist |
-| `G` | Toggle Landing Legs |
+| `R` + `I`/`J`/`K`/`L`/`H`/`N` | Toggle RCS & 6-DOF orbital translation for docking |
+| `U` | Undock joined docking ports |
+| `V` / `F` / `B` | Go EVA / Plant Expedition Flag / Board Capsule |
+| `G` | Toggle Landing Legs / Runway Gear |
 | `M` | Toggle Flight View / 3D Map View |
 | `.` / `,` | Increase / decrease Time Warp |
 | `F5` / `F9` | QuickSave / QuickLoad |

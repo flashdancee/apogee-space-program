@@ -177,11 +177,25 @@ public partial class MainMenuController : Node3D
         var session = GameSession.Instance;
         var statsLabel = new Label
         {
-            Text = $"System: {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies)  |  Parts: {session.PartRegistry.All.Count}  |  Science: {session.CareerScience.TotalScience:F1}"
+            Text = $"System: {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies)  |  Parts: {session.PartRegistry.All.Count}\n" +
+                   $"Mode: {(session.IsSandboxMode ? "SANDBOX" : "CAREER")}  |  Funds: ${session.Funds:N0}  |  Science: {session.SpendableScience:F1}"
         };
         statsLabel.AddThemeFontSizeOverride("font_size", 13);
         statsLabel.AddThemeColorOverride("font_color", new Color(0.75f, 0.88f, 0.78f));
         vbox.AddChild(statsLabel);
+
+        var modeCheck = new CheckButton
+        {
+            Text = "Sandbox Mode (Uncheck for Career Tech Tree & Funds)",
+            ButtonPressed = session.IsSandboxMode
+        };
+        modeCheck.Toggled += on =>
+        {
+            session.IsSandboxMode = on;
+            statsLabel.Text = $"System: {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies)  |  Parts: {session.PartRegistry.All.Count}\n" +
+                              $"Mode: {(session.IsSandboxMode ? "SANDBOX" : "CAREER")}  |  Funds: ${session.Funds:N0}  |  Science: {session.SpendableScience:F1}";
+        };
+        vbox.AddChild(modeCheck);
 
         if (session.LastMissionSummary is { } summary)
         {
@@ -195,28 +209,53 @@ public partial class MainMenuController : Node3D
             vbox.AddChild(lastLbl);
         }
 
-        vbox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 6) });
+        vbox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 4) });
 
-        AddActionButton(vbox, "Vehicle Assembly Building (VAB)", new Color(0.16f, 0.46f, 0.82f), () => session.GoToVab());
-        AddActionButton(vbox, "Quick Launch: Apogee Hopper Mk1 (Suborbital)", new Color(0.18f, 0.32f, 0.48f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateHopper(session.PartRegistry)));
+        var buildRow = new HBoxContainer();
+        buildRow.AddThemeConstantOverride("separation", 8);
+        vbox.AddChild(buildRow);
+        AddCompactButton(buildRow, "VAB (Rockets)", new Color(0.16f, 0.46f, 0.82f), () => session.GoToVab(false));
+        AddCompactButton(buildRow, "SPH (Spaceplanes)", new Color(0.18f, 0.52f, 0.58f), () => session.GoToVab(true));
+
+        AddActionButton(vbox, "Mission Control, R&D Tech Tree & Crew Complex", new Color(0.26f, 0.38f, 0.56f), () => session.GoToMissionControl());
         AddActionButton(vbox, "Quick Launch: Orbiter-1 (Aurelia Orbit)", new Color(0.14f, 0.48f, 0.34f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateOrbiter1(session.PartRegistry)));
+            session.LaunchCraft(StarterCraftFactory.CreateOrbiter1(session.PartRegistry), fromRunway: false));
+        AddActionButton(vbox, "Quick Launch: Gemini Docking Shuttle (Station Rendezvous)", new Color(0.18f, 0.42f, 0.62f), () =>
+            session.LaunchCraft(StarterCraftFactory.CreateOrbitalShuttle(session.PartRegistry), fromRunway: false));
         AddActionButton(vbox, "Quick Launch: Selene Explorer III (Moon Mission)", new Color(0.42f, 0.28f, 0.62f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateLunarLander(session.PartRegistry)));
+            session.LaunchCraft(StarterCraftFactory.CreateLunarLander(session.PartRegistry), fromRunway: false));
+        AddActionButton(vbox, "Quick Launch: AeroDart Mk1 Jet (Runway Spaceplane)", new Color(0.56f, 0.34f, 0.14f), () =>
+            session.LaunchCraft(StarterCraftFactory.CreateAeroDartJet(session.PartRegistry), fromRunway: true));
 
         vbox.AddChild(new HSeparator());
 
         var controlsHint = new Label
         {
-            Text = "Flight: WASD/QE Attitude • Shift/Ctrl/Z/X Throttle • Space Stage • T SAS • M Map View • ,/. Warp • F5/F9 Save",
+            Text = "Flight: WASD/QE Attitude • R RCS (IJKL/HN Translate) • Space Stage • T SAS • V EVA (F Flag / B Board) • M Map • F5/F9 Save",
             AutowrapMode = TextServer.AutowrapMode.Word
         };
-        controlsHint.AddThemeFontSizeOverride("font_size", 12);
+        controlsHint.AddThemeFontSizeOverride("font_size", 11);
         controlsHint.AddThemeColorOverride("font_color", new Color(0.65f, 0.70f, 0.78f));
         vbox.AddChild(controlsHint);
 
         AddActionButton(vbox, "Quit", new Color(0.32f, 0.16f, 0.18f), () => GetTree().Quit());
+    }
+
+    private static void AddCompactButton(HBoxContainer parent, string text, Color bg, Action onPressed)
+    {
+        var btn = new Button { Text = text, CustomMinimumSize = new Vector2(0, 40), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var normal = new StyleBoxFlat
+        {
+            BgColor = bg,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6
+        };
+        btn.AddThemeStyleboxOverride("normal", normal);
+        btn.AddThemeFontSizeOverride("font_size", 14);
+        btn.Pressed += onPressed;
+        parent.AddChild(btn);
     }
 
     private static void AddActionButton(VBoxContainer parent, string text, Color bg, Action onPressed)

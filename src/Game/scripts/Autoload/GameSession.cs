@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Apogee.SimCore.Career;
 using Apogee.SimCore.Celestial;
+using Apogee.SimCore.Crew;
 using Apogee.SimCore.Math;
 using Apogee.SimCore.Science;
 using Apogee.SimCore.Vessel;
@@ -26,8 +28,8 @@ public sealed record FlightQuickSave(
     double MaxAltitudeMeters);
 
 /// <summary>
-/// Global Autoload managing data-driven JSON registries (solar system, parts, science),
-/// active spacecraft handoff between VAB and Flight scenes, craft persistence, and QuickSave/QuickLoad.
+/// Global Autoload managing data-driven JSON registries (solar system, 27 parts, science,
+/// TechTree, Contracts, CrewRoster), Sandbox vs. Career economy, craft persistence, and scene handoffs.
 /// </summary>
 public partial class GameSession : Node
 {
@@ -35,8 +37,17 @@ public partial class GameSession : Node
 
     public SolarSystem SolarSystem { get; private set; } = null!;
     public PartRegistry PartRegistry { get; private set; } = null!;
+    public TechTree TechTree { get; private set; } = null!;
+    public ContractManager Contracts { get; private set; } = null!;
+    public CrewRoster CrewRoster { get; } = new();
     public List<ScienceExperimentDef> ScienceExperiments { get; } = [];
     public ScienceLedger CareerScience { get; } = new();
+
+    // Career / Sandbox Economy
+    public bool IsSandboxMode { get; set; } = true;
+    public double Funds { get; set; } = 50_000.0;
+    public double SpendableScience { get; set; } = 20.0;
+    public bool LaunchFromRunway { get; set; }
 
     public VesselGraph ActiveCraft { get; set; } = null!;
     public FlightQuickSave? QuickSave { get; set; }
@@ -58,11 +69,18 @@ public partial class GameSession : Node
             ? SolarSystem.LoadFromFile(bodyPath)
             : SolarSystem.CreateDefaultStarterSystem();
 
-        // 2. Part Registry
+        // 2. Part Registry (loads all *.json packs under res://data/parts/)
         string partsDir = ProjectSettings.GlobalizePath("res://data/parts");
         PartRegistry = PartRegistry.LoadFromDirectory(partsDir);
 
-        // 3. Science Experiments
+        // 3. Tech Tree & Contracts
+        string techPath = ProjectSettings.GlobalizePath("res://data/career/tech_tree.json");
+        TechTree = File.Exists(techPath) ? TechTree.LoadFromFile(techPath) : new TechTree();
+
+        string contractPath = ProjectSettings.GlobalizePath("res://data/career/contracts.json");
+        Contracts = File.Exists(contractPath) ? ContractManager.LoadFromFile(contractPath) : new ContractManager();
+
+        // 4. Science Experiments
         ScienceExperiments.Clear();
         string sciPath = ProjectSettings.GlobalizePath("res://data/science/experiments.json");
         if (File.Exists(sciPath))
@@ -72,11 +90,26 @@ public partial class GameSession : Node
                 ScienceExperiments.AddRange(doc.Experiments);
         }
 
-        // 4. Default active craft if none set
+        // 5. Default active craft
         if (ActiveCraft is null && PartRegistry.All.Count > 0)
             ActiveCraft = StarterCraftFactory.CreateOrbiter1(PartRegistry);
 
         EnsureStarterCraftPresetsSaved();
+    }
+
+    public void AwardCareerRewards(double funds, double science)
+    {
+        Funds += funds;
+        SpendableScience += science;
+    }
+
+    public bool TryUnlockTechNode(string nodeId)
+    {
+        double sci = SpendableScience;
+        if (!TechTree.TryUnlockNode(nodeId, ref sci))
+            return false;
+        SpendableScience = sci;
+        return true;
     }
 
     public void EnsureStarterCraftPresetsSaved()
@@ -90,6 +123,10 @@ public partial class GameSession : Node
             SaveCraftIfMissing("hopper", StarterCraftFactory.CreateHopper(PartRegistry));
             SaveCraftIfMissing("orbiter_1", StarterCraftFactory.CreateOrbiter1(PartRegistry));
             SaveCraftIfMissing("selene_explorer", StarterCraftFactory.CreateLunarLander(PartRegistry));
+            if (PartRegistry.TryGet("docking_port_jr", out _))
+                SaveCraftIfMissing("gemini_docking", StarterCraftFactory.CreateOrbitalShuttle(PartRegistry));
+            if (PartRegistry.TryGet("jet_whiplash", out _))
+                SaveCraftIfMissing("aerodart_jet", StarterCraftFactory.CreateAeroDartJet(PartRegistry));
         }
         catch (Exception ex)
         {
@@ -130,11 +167,20 @@ public partial class GameSession : Node
         VesselGraph.DeserializeFromJson(File.ReadAllText(path), PartRegistry);
 
     public void GoToMainMenu() => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
-    public void GoToVab() => GetTree().ChangeSceneToFile("res://scenes/VAB.tscn");
+    public void GoToVab(bool sphRunwayMode = false)
+    {
+        LaunchFromRunway = sphRunwayMode;
+        GetTree().ChangeSceneToFile("res://scenes/VAB.tscn");
+    }
 
-    public void LaunchCraft(VesselGraph craft)
+    public void GoToMissionControl() => GetTree().ChangeSceneToFile("res://scenes/MissionControl.tscn");
+
+    public void LaunchCraft(VesselGraph craft, bool? fromRunway = null)
     {
         ActiveCraft = craft.Clone();
+        LaunchFromRunway = fromRunway ?? craft.IsSpaceplane;
+        if (!IsSandboxMode)
+            Funds = System.Math.Max(0.0, Funds - craft.TotalCostFunds);
         QuickSave = null;
         GetTree().ChangeSceneToFile("res://scenes/Flight.tscn");
     }
