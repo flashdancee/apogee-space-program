@@ -1,0 +1,111 @@
+{
+  "name": "Solis System",
+  "bodies": [
+    {
+      "id": "solis",
+      "name": "Solis",
+      "isStar": true,
+      "radiusMeters": 261600000.0,
+      "surfaceGravity": 17.1,
+      "gravitationalParameter": 1.1723328e18,
+      "rotationPeriodSeconds": 432000.0,
+      "surfaceColorRgb": [1.0, 0.94, 0.72],
+      "atmosphereColorRgb": [1.0, 0.82, 0.35],
+      "terrainHeightScaleMeters": 0.0
+    },
+    {
+      "id": "aurelia",
+      "name": "Aurelia",
+      "parentId": "solis",
+      "isHomeworld": true,
+      "radiusMeters": 600000.0,
+      "surfaceGravity": 9.81,
+      "gravitationalParameter": 3.5316e12,
+      "rotationPeriodSeconds": 21600.0,
+      "initialRotationDeg": 0.0,
+      "hasOcean": true,
+      "terrainHeightScaleMeters": 3200.0,
+      "terrainSeed": 101,
+      "surfaceColorRgb": [0.24, 0.52, 0.28],
+      "oceanOrLowlandColorRgb": [0.07, 0.24, 0.54],
+      "highlandColorRgb": [0.76, 0.77, 0.80],
+      "atmosphereColorRgb": [0.32, 0.62, 1.0],
+      "scienceMultiplierSurface": 0.5,
+      "scienceMultiplierSpaceLow": 1.0,
+      "scienceMultiplierSpaceHigh": 1.5,
+      "spaceHighThresholdMeters": 250000.0,
+      "atmosphere": {
+        "hasAtmosphere": true,
+        "heightMeters": 70000.0,
+        "seaLevelPressurePa": 101325.0,
+        "seaLevelTemperatureK": 288.15,
+        "scaleHeightMeters": 5600.0
+      },
+      "orbit": {
+        "semiMajorAxisMeters": 13599840256.0,
+        "eccentricity": 0.0,
+        "inclinationDeg": 0.0,
+        "longitudeOfAscendingNodeDeg": 0.0,
+        "argumentOfPeriapsisDeg": 0.0,
+        "meanAnomalyAtEpochDeg": 0.0,
+        "epoch": 0.0
+      }
+    },
+    {
+      "id": "selene",
+      "name": "Selene",
+      "parentId": "aurelia",
+      "radiusMeters": 200000.0,
+      "surfaceGravity": 1.63,
+      "gravitationalParameter": 6.5138398e10,
+      "rotationPeriodSeconds": 138984.38,
+      "hasOcean": false,
+      "terrainHeightScaleMeters": 4800.0,
+      "terrainSeed": 202,
+      "surfaceColorRgb": [0.52, 0.53, 0.56],
+      "oceanOrLowlandColorRgb": [0.34, 0.35, 0.38],
+      "highlandColorRgb": [0.74, 0.74, 0.76],
+      "scienceMultiplierSurface": 4.0,
+      "scienceMultiplierSpaceLow": 3.0,
+      "scienceMultiplierSpaceHigh": 2.0,
+      "spaceHighThresholdMeters": 60000.0,
+      "orbit": {
+        "semiMajorAxisMeters": 12000000.0,
+        "eccentricity": 0.0,
+        "inclinationDeg": 0.0,
+        "longitudeOfAscendingNodeDeg": 0.0,
+        "argumentOfPeriapsisDeg": 0.0,
+        "meanAnomalyAtEpochDeg": 45.0,
+        "epoch": 0.0
+      }
+    },
+    {
+      "id": "mintaka",
+      "name": "Mintaka",
+      "parentId": "aurelia",
+      "radiusMeters": 60000.0,
+      "surfaceGravity": 0.49,
+      "gravitationalParameter": 1.7658e9,
+      "rotationPeriodSeconds": 40400.0,
+      "hasOcean": false,
+      "terrainHeightScaleMeters": 2800.0,
+      "terrainSeed": 303,
+      "surfaceColorRgb": [0.58, 0.80, 0.74],
+      "oceanOrLowlandColorRgb": [0.46, 0.72, 0.68],
+      "highlandColorRgb": [0.80, 0.92, 0.89],
+      "scienceMultiplierSurface": 5.0,
+      "scienceMultiplierSpaceLow": 4.0,
+      "scienceMultiplierSpaceHigh": 2.5,
+      "spaceHighThresholdMeters": 30000.0,
+      "orbit": {
+        "semiMajorAxisMeters": 47000000.0,
+        "eccentricity": 0.0,
+        "inclinationDeg": 6.0,
+        "longitudeOfAscendingNodeDeg": 78.0,
+        "argumentOfPeriapsisDeg": 38.0,
+        "meanAnomalyAtEpochDeg": 120.0,
+        "epoch": 0.0
+      }
+    }
+  ]
+}

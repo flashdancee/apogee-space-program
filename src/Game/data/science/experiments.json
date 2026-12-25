@@ -1,0 +1,25 @@
+{
+  "experiments": [
+    {
+      "id": "crew_report",
+      "title": "Crew Flight Report",
+      "baseValue": 8.0,
+      "requiresScienceBay": false,
+      "situations": ["Surface", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "telemetry_scan",
+      "title": "Gravimetric & Radiation Scan",
+      "baseValue": 20.0,
+      "requiresScienceBay": true,
+      "situations": ["Surface", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "surface_sample",
+      "title": "Regolith & Surface Analysis",
+      "baseValue": 30.0,
+      "requiresScienceBay": false,
+      "situations": ["Surface"]
+    }
+  ]
+}
