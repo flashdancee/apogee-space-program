@@ -8,9 +8,9 @@ namespace Apogee.Game.Tests;
 
 /// <summary>
 /// Automated Godot 4.8 headless smoke test verifying Career Progression Foundation &amp; Milestone 2:
-/// - 32-part procedural meshes &amp; Jolt colliders (including Flea SRB, Mystery Goo, Thermometer, Barometer, Antenna)
-/// - 11-node KSP Tech Tree, 9+ Storyline &amp; Procedural Contracts, 7 Science Experiments, World-Firsts, 6 Facilities
-/// - All 7 starter crafts (Flea-1 -> AeroDart -> Station Alpha) + Day-1 Career Launch validation
+/// - 40-part procedural meshes (incl. Near Future ion/nuclear/station &amp; SCANsat parts) &amp; Jolt colliders (including Flea SRB, Mystery Goo, Thermometer, Barometer, Antenna)
+/// - 14-node KSP Tech Tree, 5 Strategies, 11+ Storyline &amp; Procedural Contracts, 7 Science Experiments, World-Firsts, 6 Facilities
+/// - All 8 starter crafts (Flea-1 -> Station Alpha -> SCANsat-Ion Explorer), 4 shaders (plume/atmosphere/clouds/reentry) + Day-1 Career Launch validation
 /// - Clean instantiation of all 5 scenes: MainMenu, SpaceCenter, MissionControl, VAB, and Flight.
 /// </summary>
 public partial class HeadlessSmokeTest : Node
@@ -37,26 +37,37 @@ public partial class HeadlessSmokeTest : Node
 
         if (session.SolarSystem.Bodies.Count < 4)
             throw new InvalidOperationException($"Expected >= 4 celestial bodies, got {session.SolarSystem.Bodies.Count}");
-        if (session.PartRegistry.All.Count < 32)
-            throw new InvalidOperationException($"Expected >= 32 parts, got {session.PartRegistry.All.Count}");
-        if (session.TechTree.Nodes.Count < 11)
-            throw new InvalidOperationException($"Expected >= 11 tech tree nodes, got {session.TechTree.Nodes.Count}");
-        if (session.Contracts.AllContracts.Count < 9)
-            throw new InvalidOperationException($"Expected >= 9 career contracts, got {session.Contracts.AllContracts.Count}");
+        if (session.PartRegistry.All.Count < 40)
+            throw new InvalidOperationException($"Expected >= 40 parts, got {session.PartRegistry.All.Count}");
+        if (session.TechTree.Nodes.Count < 14)
+            throw new InvalidOperationException($"Expected >= 14 tech tree nodes, got {session.TechTree.Nodes.Count}");
+        if (session.Contracts.AllContracts.Count < 11)
+            throw new InvalidOperationException($"Expected >= 11 career contracts, got {session.Contracts.AllContracts.Count}");
         if (session.ScienceExperiments.Count < 7)
             throw new InvalidOperationException($"Expected >= 7 science experiments, got {session.ScienceExperiments.Count}");
         if (session.WorldFirsts.AllMilestones.Count < 15)
             throw new InvalidOperationException($"Expected >= 15 World-First milestones, got {session.WorldFirsts.AllMilestones.Count}");
         if (session.CrewRoster.Crew.Count < 4)
             throw new InvalidOperationException($"Expected >= 4 crew members, got {session.CrewRoster.Crew.Count}");
+        if (session.Strategies.AllStrategies.Count < 5)
+            throw new InvalidOperationException($"Expected >= 5 Space Program Strategies, got {session.Strategies.AllStrategies.Count}");
 
-        GD.Print($"[SMOKE] Loaded {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies), {session.PartRegistry.All.Count} parts, {session.TechTree.Nodes.Count} tech nodes, {session.Contracts.AllContracts.Count} contracts, {session.ScienceExperiments.Count} science experiments, {session.WorldFirsts.AllMilestones.Count} world-firsts.");
+        GD.Print($"[SMOKE] Loaded {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies), {session.PartRegistry.All.Count} parts, {session.TechTree.Nodes.Count} tech nodes, {session.Contracts.AllContracts.Count} contracts, {session.ScienceExperiments.Count} science experiments, {session.WorldFirsts.AllMilestones.Count} world-firsts, {session.Strategies.AllStrategies.Count} strategies.");
 
-        var plumeShader = GD.Load<Shader>("res://shaders/plume.gdshader")
-            ?? throw new InvalidOperationException("Failed to load plume.gdshader");
-        var atmoShader = GD.Load<Shader>("res://shaders/atmosphere.gdshader")
-            ?? throw new InvalidOperationException("Failed to load atmosphere.gdshader");
-        GD.Print($"[SMOKE] Shaders verified: {plumeShader.ResourcePath}, {atmoShader.ResourcePath}");
+        string[] shaderPaths =
+        [
+            "res://shaders/plume.gdshader",
+            "res://shaders/atmosphere.gdshader",
+            "res://shaders/clouds.gdshader",
+            "res://shaders/reentry_plasma.gdshader"
+        ];
+        foreach (string sp in shaderPaths)
+        {
+            var shader = GD.Load<Shader>(sp) ?? throw new InvalidOperationException($"Failed to load {sp}");
+            if (string.IsNullOrWhiteSpace(shader.Code))
+                throw new InvalidOperationException($"Shader {sp} has empty code.");
+        }
+        GD.Print($"[SMOKE] Shaders verified: {string.Join(", ", shaderPaths)}");
 
         foreach (var def in session.PartRegistry.All)
         {
@@ -82,7 +93,8 @@ public partial class HeadlessSmokeTest : Node
             StarterCraftFactory.CreateOrbitalShuttle(session.PartRegistry),
             StarterCraftFactory.CreateLunarLander(session.PartRegistry),
             StarterCraftFactory.CreateAeroDartJet(session.PartRegistry),
-            StarterCraftFactory.CreateApogeeStationAlpha(session.PartRegistry)
+            StarterCraftFactory.CreateApogeeStationAlpha(session.PartRegistry),
+            StarterCraftFactory.CreateScanSatIonProbe(session.PartRegistry)
         };
         foreach (var craft in crafts)
         {

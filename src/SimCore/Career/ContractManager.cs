@@ -12,7 +12,8 @@ public enum ContractGoalType
     DockWithVessel,
     PlantFlagOnBody,
     RecoverSafelyAfterAltitude,
-    TestPartAtAltitude
+    TestPartAtAltitude,
+    ScanCoverage
 }
 
 public sealed class ContractDefinition
@@ -47,7 +48,8 @@ public readonly record struct FlightContractSnapshot(
     bool HasDockedThisMission,
     bool HasGatheredScienceOnBodyThisMission,
     IReadOnlySet<string> ActiveVesselPartIds,
-    IReadOnlySet<string> BodiesWithPlantedFlags);
+    IReadOnlySet<string> BodiesWithPlantedFlags,
+    double ScanCoveragePercentOnBody = 0.0);
 
 /// <summary>
 /// Full KSP-authentic Mission Control Contract Manager:
@@ -302,6 +304,8 @@ public sealed class ContractManager
                 snap.AltitudeAslMeters >= c.TargetValueMeters &&
                 !string.IsNullOrEmpty(c.RequiredPartId) &&
                 snap.ActiveVesselPartIds.Contains(c.RequiredPartId),
+            ContractGoalType.ScanCoverage =>
+                bodyMatch && snap.ScanCoveragePercentOnBody >= c.TargetValueMeters,
             _ => false
         };
     }

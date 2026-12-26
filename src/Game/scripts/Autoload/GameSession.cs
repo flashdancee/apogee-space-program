@@ -48,6 +48,9 @@ public partial class GameSession : Node
     public ContractManager Contracts { get; private set; } = null!;
     public FacilityManager Facilities { get; } = new();
     public WorldFirstsTracker WorldFirsts { get; } = new();
+    public StrategyManager Strategies { get; } = new();
+    public ScanSatMapper ScanSat { get; } = new();
+    public AlarmClockManager Alarms { get; } = new();
     public CrewRoster CrewRoster { get; } = new();
     public List<ScienceExperimentDef> ScienceExperiments { get; } = [];
     public ScienceLedger CareerScience { get; } = new();
@@ -70,6 +73,7 @@ public partial class GameSession : Node
     public MissionRecoverySummary? LastMissionSummary { get; set; }
 
     public string CraftsSaveDirectory => ProjectSettings.GlobalizePath("user://crafts");
+    public string SubassembliesSaveDirectory => ProjectSettings.GlobalizePath("user://subassemblies");
     public string CareerSaveFilePath => ProjectSettings.GlobalizePath("user://career_save.json");
     public bool HasSavedCareer => File.Exists(CareerSaveFilePath);
 
@@ -131,8 +135,19 @@ public partial class GameSession : Node
         Contracts = File.Exists(contractPath) ? ContractManager.LoadFromFile(contractPath) : new ContractManager();
 
         WorldFirsts.RestoreAchieved([]);
+        Strategies.ClearStrategy();
+        ScanSat.RestoreBitmasks(null, SolarSystem);
+        Alarms.RestoreAlarms([]);
         CareerScience.RestoreArchive([]);
         CrewRoster.PlantedFlags.Clear();
+        foreach (var a in CrewRoster.Crew)
+        {
+            a.MissionsFlown = 0;
+            a.TotalFlightSeconds = 0.0;
+            a.EvaCount = 0;
+            a.MaxGLoadSurvived = 0.0;
+            a.Ribbons.Clear();
+        }
 
         if (mode == GameMode.Career)
         {
@@ -180,8 +195,12 @@ public partial class GameSession : Node
                 UnlockedTechNodes = TechTree.UnlockedNodeIds.ToList(),
                 AcceptedContracts = Contracts.AcceptedIds.ToList(),
                 CompletedContracts = Contracts.CompletedIds.ToList(),
+                ActiveStrategyId = Strategies.ActiveStrategyId,
                 AchievedWorldFirsts = WorldFirsts.AchievedIds.ToList(),
                 ScienceArchive = CareerScience.ArchiveEntries.ToList(),
+                ScanSatBitmasks = ScanSat.ExportBitmasks(),
+                Alarms = Alarms.Alarms.ToList(),
+                CrewRecords = CrewRoster.Crew.Select(CareerSaveData.SavedAstronautDto.FromAstronaut).ToList(),
                 PlantedFlags = CrewRoster.PlantedFlags.Select(CareerSaveData.SavedFlagDto.FromFlag).ToList()
             };
             File.WriteAllText(CareerSaveFilePath, data.ToJson());
@@ -210,8 +229,24 @@ public partial class GameSession : Node
 
             TechTree.RestoreUnlockedNodes(data.UnlockedTechNodes);
             Contracts.RestoreState(data.AcceptedContracts, data.CompletedContracts, Reputation);
+            Strategies.RestoreActiveStrategy(data.ActiveStrategyId);
             WorldFirsts.RestoreAchieved(data.AchievedWorldFirsts);
             CareerScience.RestoreArchive(data.ScienceArchive);
+            ScanSat.RestoreBitmasks(data.ScanSatBitmasks, SolarSystem);
+            Alarms.RestoreAlarms(data.Alarms);
+
+            foreach (var savedCrew in data.CrewRecords)
+            {
+                var crew = CrewRoster.Crew.FirstOrDefault(c => string.Equals(c.Id, savedCrew.Id, StringComparison.OrdinalIgnoreCase));
+                if (crew is null) continue;
+                crew.ExperienceLevel = savedCrew.ExperienceLevel;
+                crew.MissionsFlown = savedCrew.MissionsFlown;
+                crew.TotalFlightSeconds = savedCrew.TotalFlightSeconds;
+                crew.EvaCount = savedCrew.EvaCount;
+                crew.MaxGLoadSurvived = savedCrew.MaxGLoadSurvived;
+                crew.Ribbons.Clear();
+                crew.Ribbons.AddRange(savedCrew.Ribbons);
+            }
 
             CrewRoster.PlantedFlags.Clear();
             foreach (var f in data.PlantedFlags)
@@ -234,9 +269,25 @@ public partial class GameSession : Node
         Funds += funds;
         SpendableScience += science;
         if (reputationGain != 0.0)
-            Reputation = CareerSaveData.ApplyReputationGain(Reputation, reputationGain);
+        {
+            double scaledRep = reputationGain > 0.0 ? reputationGain * Strategies.ReputationGainMultiplier : reputationGain;
+            Reputation = CareerSaveData.ApplyReputationGain(Reputation, scaledRep);
+        }
         SaveCareerToDisk();
     }
+
+    public bool TryActivateStrategy(string strategyId)
+    {
+        double f = Funds;
+        if (!Strategies.TryActivateStrategy(strategyId, ref f, Mode))
+            return false;
+        Funds = f;
+        SaveCareerToDisk();
+        return true;
+    }
+
+    public double GetEffectiveCraftCost(VesselGraph craft) =>
+        System.Math.Round(craft.TotalCostFunds * Strategies.PartCostMultiplier);
 
     public bool TryUnlockTechNode(string nodeId)
     {
@@ -306,6 +357,8 @@ public partial class GameSession : Node
                 SaveCraftIfMissing("gemini_docking", StarterCraftFactory.CreateOrbitalShuttle(PartRegistry));
             if (PartRegistry.TryGet("jet_whiplash", out _))
                 SaveCraftIfMissing("aerodart_jet", StarterCraftFactory.CreateAeroDartJet(PartRegistry));
+            if (PartRegistry.TryGet("ion_dawn", out _))
+                SaveCraftIfMissing("scansat_ion_probe", StarterCraftFactory.CreateScanSatIonProbe(PartRegistry));
         }
         catch (Exception ex)
         {
@@ -323,12 +376,35 @@ public partial class GameSession : Node
     public string SaveCraftToDisk(VesselGraph craft)
     {
         Directory.CreateDirectory(CraftsSaveDirectory);
-        string safeName = string.Concat(craft.Name.Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_')).Trim('_');
-        if (string.IsNullOrWhiteSpace(safeName))
-            safeName = "craft";
+        string safeName = SanitizeFileName(craft.Name, "craft");
         string path = Path.Combine(CraftsSaveDirectory, $"{safeName}.craft.json");
         File.WriteAllText(path, craft.SerializeToJson());
         return path;
+    }
+
+    public string SaveSubassemblyToDisk(VesselGraph sub)
+    {
+        Directory.CreateDirectory(SubassembliesSaveDirectory);
+        string safeName = SanitizeFileName(sub.Name, "subassembly");
+        string path = Path.Combine(SubassembliesSaveDirectory, $"{safeName}.sub.json");
+        File.WriteAllText(path, sub.SerializeToJson());
+        return path;
+    }
+
+    public List<(string Name, string FullPath)> ListSubassemblies()
+    {
+        var results = new List<(string, string)>();
+        if (!Directory.Exists(SubassembliesSaveDirectory))
+            return results;
+        foreach (string file in Directory.EnumerateFiles(SubassembliesSaveDirectory, "*.sub.json").OrderBy(f => f))
+            results.Add((Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(file)), file));
+        return results;
+    }
+
+    private static string SanitizeFileName(string raw, string fallback)
+    {
+        string safe = string.Concat(raw.Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_')).Trim('_');
+        return string.IsNullOrWhiteSpace(safe) ? fallback : safe;
     }
 
     public List<(string FileName, string FullPath)> ListSavedCrafts()
@@ -395,9 +471,10 @@ public partial class GameSession : Node
             return false;
         }
 
-        if (craft.TotalCostFunds > Funds + 1e-6)
+        double effectiveCost = GetEffectiveCraftCost(craft);
+        if (effectiveCost > Funds + 1e-6)
         {
-            blockingReason = $"Insufficient Funds: Craft costs ${craft.TotalCostFunds:N0} (Available: ${Funds:N0}) — Accept a Contract in Mission Control!";
+            blockingReason = $"Insufficient Funds: Craft costs ${effectiveCost:N0} (Available: ${Funds:N0}) — Accept a Contract in Mission Control!";
             return false;
         }
 
@@ -419,7 +496,8 @@ public partial class GameSession : Node
         LaunchFromRunway = fromRunway ?? craft.IsSpaceplane;
         if (Mode == GameMode.Career)
         {
-            Funds = System.Math.Max(0.0, Funds - craft.TotalCostFunds);
+            double cost = GetEffectiveCraftCost(craft);
+            Funds = System.Math.Max(0.0, Funds - cost);
             SaveCareerToDisk();
         }
         QuickSave = null;

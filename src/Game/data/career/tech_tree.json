@@ -142,6 +142,44 @@
         "tank_jumbo25",
         "engine_mainsail"
       ]
+    },
+    {
+      "id": "electrics_and_scanning",
+      "name": "SCANsat & Ion Propulsion (Tier 5)",
+      "description": "Orbital Radar/Biome mapping sensors, Gigantor XL solar wings, and ultra-efficient Hall-Effect Ion thrusters (4,200 s Isp).",
+      "tier": 5,
+      "scienceCost": 160.0,
+      "prerequisites": ["basic_science"],
+      "unlockedPartIds": [
+        "scan_radar_alt",
+        "scan_multispectral",
+        "ion_dawn",
+        "tank_xenon",
+        "solar_gigantor"
+      ]
+    },
+    {
+      "id": "nuclear_propulsion",
+      "name": "Nuclear Thermal Propulsion (Tier 5)",
+      "description": "LV-N 'Nerv' solid-core fission rocket engine delivering 800 s vacuum Isp on pure LiquidFuel for deep-space expeditions.",
+      "tier": 5,
+      "scienceCost": 240.0,
+      "prerequisites": ["heavy_rocketry"],
+      "unlockedPartIds": [
+        "engine_nerva"
+      ]
+    },
+    {
+      "id": "near_future_stations",
+      "name": "Near Future Stations & Labs (Tier 6)",
+      "description": "MPL-LG-2 Mobile Orbital Science Lab and Aether-4 Rotating Centrifuge Habitat for permanent space stations.",
+      "tier": 6,
+      "scienceCost": 350.0,
+      "prerequisites": ["orbital_rendezvous", "electrics_and_scanning"],
+      "unlockedPartIds": [
+        "lab_orbital_mpl",
+        "hab_centrifuge"
+      ]
     }
   ]
 }

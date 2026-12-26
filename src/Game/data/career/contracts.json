@@ -152,6 +152,40 @@
       "failurePenaltyFunds": 25000.0,
       "prerequisiteContractId": "selene_flyby",
       "isStoryline": true
+    },
+    {
+      "id": "scansat_aurelia_25",
+      "agency": "SCANsat Cartography Institute",
+      "title": "SCANsat: Map 25% of Aurelia from Orbit",
+      "description": "Launch a probe carrying a SCAN-R1 Radar or SCAN-M2 Multispectral Sensor into Aurelia orbit and scan at least 25% of the planet.",
+      "prestigeStars": 2,
+      "goalType": "ScanCoverage",
+      "targetBodyId": "aurelia",
+      "targetValueMeters": 25.0,
+      "advanceFunds": 14000.0,
+      "rewardFunds": 42000.0,
+      "rewardScience": 32.0,
+      "rewardReputation": 28.0,
+      "failurePenaltyFunds": 7000.0,
+      "prerequisiteContractId": "aurelia_orbit",
+      "isStoryline": true
+    },
+    {
+      "id": "scansat_selene_25",
+      "agency": "SCANsat Cartography Institute",
+      "title": "SCANsat: Survey 25% of Selene for Landing Zones",
+      "description": "Orbit Selene with a SCANsat orbital scanner to map 25% of the lunar terrain and locate flat landing sites.",
+      "prestigeStars": 3,
+      "goalType": "ScanCoverage",
+      "targetBodyId": "selene",
+      "targetValueMeters": 25.0,
+      "advanceFunds": 22000.0,
+      "rewardFunds": 68000.0,
+      "rewardScience": 52.0,
+      "rewardReputation": 42.0,
+      "failurePenaltyFunds": 11000.0,
+      "prerequisiteContractId": "selene_flyby",
+      "isStoryline": true
     }
   ]
 }

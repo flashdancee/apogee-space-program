@@ -22,8 +22,12 @@ public sealed class CareerSaveData
     public List<string> UnlockedTechNodes { get; set; } = [];
     public List<string> AcceptedContracts { get; set; } = [];
     public List<string> CompletedContracts { get; set; } = [];
+    public string? ActiveStrategyId { get; set; }
     public List<string> AchievedWorldFirsts { get; set; } = [];
     public List<ScienceArchiveEntry> ScienceArchive { get; set; } = [];
+    public Dictionary<string, string> ScanSatBitmasks { get; set; } = [];
+    public List<MissionAlarm> Alarms { get; set; } = [];
+    public List<SavedAstronautDto> CrewRecords { get; set; } = [];
     public List<SavedFlagDto> PlantedFlags { get; set; } = [];
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOpts);
@@ -51,6 +55,28 @@ public sealed class CareerSaveData
         PropertyNameCaseInsensitive = true,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+
+    public sealed class SavedAstronautDto
+    {
+        public string Id { get; set; } = "";
+        public int ExperienceLevel { get; set; } = 1;
+        public int MissionsFlown { get; set; }
+        public double TotalFlightSeconds { get; set; }
+        public int EvaCount { get; set; }
+        public double MaxGLoadSurvived { get; set; }
+        public List<AstronautRibbon> Ribbons { get; set; } = [];
+
+        public static SavedAstronautDto FromAstronaut(Astronaut a) => new()
+        {
+            Id = a.Id,
+            ExperienceLevel = a.ExperienceLevel,
+            MissionsFlown = a.MissionsFlown,
+            TotalFlightSeconds = a.TotalFlightSeconds,
+            EvaCount = a.EvaCount,
+            MaxGLoadSurvived = a.MaxGLoadSurvived,
+            Ribbons = a.Ribbons.ToList()
+        };
+    }
 
     public sealed class SavedFlagDto
     {

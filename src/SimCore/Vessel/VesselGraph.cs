@@ -42,6 +42,7 @@ public sealed class PartInstance
     /// </summary>
     public int StageIndex { get; set; }
     public int SymmetryGroupId { get; set; }
+    public double ScaleFactor { get; private set; } = 1.0;
 
     public Dictionary<string, double> Resources { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -56,30 +57,53 @@ public sealed class PartInstance
     public bool LandingLegsDeployed { get; set; }
     public double CurrentThrottleFraction { get; set; }
 
-    public PartInstance(PartDefinition definition, string? instanceId = null)
+    public PartInstance(PartDefinition definition, string? instanceId = null, double scaleFactor = 1.0)
     {
         Definition = definition;
         PartId = definition.Id;
         if (!string.IsNullOrWhiteSpace(instanceId))
             InstanceId = instanceId;
 
+        ScaleFactor = System.Math.Clamp(scaleFactor, 0.5, 3.0);
+        double volScale = ScaleFactor * ScaleFactor * ScaleFactor;
         foreach (var (res, amount) in definition.Resources)
-            Resources[res] = amount;
+            Resources[res] = amount * volScale;
     }
+
+    /// <summary>
+    /// TweakScale equivalent: rescales part diameter/height (s), dry mass (s^2.5),
+    /// propellant volume &amp; cost (s^3), and engine thrust (s^2).
+    /// </summary>
+    public void SetScaleFactor(double newScale)
+    {
+        newScale = System.Math.Clamp(newScale, 0.5, 3.0);
+        double oldVol = ScaleFactor * ScaleFactor * ScaleFactor;
+        double newVol = newScale * newScale * newScale;
+        double ratio = oldVol > 1e-6 ? newVol / oldVol : newVol;
+        ScaleFactor = newScale;
+
+        foreach (string key in Resources.Keys.ToList())
+            Resources[key] *= ratio;
+    }
+
+    public double ScaledRadiusMeters => Definition.RadiusMeters * ScaleFactor;
+    public double ScaledHeightMeters => Definition.HeightMeters * ScaleFactor;
+    public double ScaledDryMassKg => Definition.DryMassKg * System.Math.Pow(ScaleFactor, 2.5);
+    public double ScaledCostFunds => System.Math.Round(Definition.CostFunds * ScaleFactor * ScaleFactor * ScaleFactor);
 
     public double GetResource(string name) => Resources.TryGetValue(name, out double val) ? val : 0.0;
 
     public double GetMaxResource(string name) =>
-        Definition.Resources.TryGetValue(name, out double max) ? max : 0.0;
+        Definition.Resources.TryGetValue(name, out double max) ? max * ScaleFactor * ScaleFactor * ScaleFactor : 0.0;
 
     public double CurrentResourceMassKg =>
         Resources.Sum(kv => PartDefinition.ResourceDensityKgPerUnit(kv.Key) * kv.Value);
 
-    public double TotalMassKg => Definition.DryMassKg + CurrentResourceMassKg;
+    public double TotalMassKg => ScaledDryMassKg + CurrentResourceMassKg;
 
     public PartInstance Clone()
     {
-        var copy = new PartInstance(Definition, InstanceId)
+        var copy = new PartInstance(Definition, InstanceId, ScaleFactor)
         {
             ParentInstanceId = ParentInstanceId,
             AttachmentMode = AttachmentMode,
@@ -330,7 +354,8 @@ public sealed class VesselGraph
         if (effectiveThrottle <= 1e-4)
             return false;
 
-        double requiredMass = spec.GetFullThrottleMassFlowKgPerSec() * effectiveThrottle * dt;
+        double scaleSq = enginePart.ScaleFactor * enginePart.ScaleFactor;
+        double requiredMass = spec.GetFullThrottleMassFlowKgPerSec() * scaleSq * effectiveThrottle * dt;
         if (requiredMass <= 0.0)
             return false;
 
@@ -360,6 +385,48 @@ public sealed class VesselGraph
             double drawn = System.Math.Min(avail, requiredMass);
             enginePart.Resources["SolidFuel"] = avail - drawn;
             actualThrottleFraction = effectiveThrottle * (drawn / requiredMass);
+            return actualThrottleFraction > 1e-4;
+        }
+
+        // Near Future Hall-Effect Ion Thruster (XenonGas vessel-wide + ElectricCharge)
+        if (string.Equals(spec.PropellantType, "XenonElectric", StringComparison.OrdinalIgnoreCase))
+        {
+            var xenonTanks = _partsById.Values.Where(p => p.GetResource("XenonGas") > 1e-9).ToList();
+            double availXe = xenonTanks.Sum(t => t.GetResource("XenonGas"));
+            if (availXe <= 1e-9)
+                return false;
+
+            double reqEc = 8.0 * scaleSq * effectiveThrottle * dt;
+            var ecPools = _partsById.Values.Where(p => p.GetResource("ElectricCharge") > 1e-6).ToList();
+            double availEc = ecPools.Sum(t => t.GetResource("ElectricCharge"));
+            // Allow DeltaVCalculator (or sunlit panels) to run cleanly if solar generation covers demand
+            double solarSupply = _partsById.Values.Sum(p => p.Definition.SolarPowerPerSec) * dt;
+            double totalEcAvail = availEc + solarSupply;
+            if (totalEcAvail <= 1e-6)
+                return false;
+
+            double ratioXe = System.Math.Min(1.0, System.Math.Min(availXe / requiredMass, totalEcAvail / System.Math.Max(1e-6, reqEc)));
+            DrainProportional(xenonTanks, "XenonGas", requiredMass * ratioXe, availXe);
+            double ecFromBatteries = System.Math.Max(0.0, reqEc * ratioXe - solarSupply);
+            if (ecFromBatteries > 1e-6 && availEc > 1e-6)
+                DrainProportional(ecPools, "ElectricCharge", ecFromBatteries, availEc);
+
+            actualThrottleFraction = effectiveThrottle * ratioXe;
+            return actualThrottleFraction > 1e-4;
+        }
+
+        // Nuclear Thermal Rocket (LV-N "Nerv" burns LiquidFuel only, zero Oxidizer!)
+        if (string.Equals(spec.PropellantType, "LiquidFuelOnly", StringComparison.OrdinalIgnoreCase))
+        {
+            var connectedNuke = GetFuelConnectedParts(enginePart);
+            var nukeTanks = connectedNuke.Where(p => p.GetResource("LiquidFuel") > 1e-6).ToList();
+            double availLf = nukeTanks.Sum(t => t.GetResource("LiquidFuel"));
+            if (availLf <= 1e-6)
+                return false;
+
+            double nukeRatio = System.Math.Min(1.0, availLf / requiredMass);
+            DrainProportional(nukeTanks, "LiquidFuel", requiredMass * nukeRatio, availLf);
+            actualThrottleFraction = effectiveThrottle * nukeRatio;
             return actualThrottleFraction > 1e-4;
         }
 
@@ -637,6 +704,25 @@ public sealed class VesselGraph
     public bool HasScienceBay =>
         _partsById.Values.Any(p => p.Definition.ScienceBaseValue > 0.0);
 
+    public bool HasScienceLab =>
+        _partsById.Values.Any(p => p.Definition.IsScienceLab);
+
+    public List<Science.ScanType> GetActiveScannerTypes()
+    {
+        var list = new List<Science.ScanType>();
+        foreach (var p in _partsById.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(p.Definition.ScannerType) &&
+                Enum.TryParse<Science.ScanType>(p.Definition.ScannerType, ignoreCase: true, out var st) &&
+                st != Science.ScanType.None &&
+                !list.Contains(st))
+            {
+                list.Add(st);
+            }
+        }
+        return list;
+    }
+
     public bool HasAntenna =>
         _partsById.Values.Any(p => p.Definition.IsAntenna || p.Definition.Category == "Command");
 
@@ -660,10 +746,76 @@ public sealed class VesselGraph
         _partsById.Values.Any(p => p.Definition.IsLandingGear || (p.Definition.Engine?.RequiresIntakeAir ?? false));
 
     public double TotalCostFunds =>
-        _partsById.Values.Sum(p => p.Definition.CostFunds);
+        _partsById.Values.Sum(p => p.ScaledCostFunds);
 
     public double TotalRcsThrustNewtons =>
-        _partsById.Values.Where(p => p.Definition.Rcs is not null).Sum(p => p.Definition.Rcs!.ThrustNewtons);
+        _partsById.Values.Where(p => p.Definition.Rcs is not null).Sum(p => p.Definition.Rcs!.ThrustNewtons * p.ScaleFactor * p.ScaleFactor);
+
+    /// <summary>
+    /// VAB Subassembly export: extracts a part and its entire child subtree into a standalone reusable VesselGraph.
+    /// </summary>
+    public VesselGraph? ExtractSubtreeAsBlueprint(string rootPartId, string subassemblyName)
+    {
+        if (!TryGetPart(rootPartId, out var root))
+            return null;
+
+        var sub = new VesselGraph { Name = string.IsNullOrWhiteSpace(subassemblyName) ? "Subassembly" : subassemblyName };
+        var queue = new Queue<PartInstance>();
+        queue.Enqueue(root);
+        Vector3d origin = root.LocalPosition;
+
+        while (queue.Count > 0)
+        {
+            var cur = queue.Dequeue();
+            var clone = cur.Clone();
+            clone.LocalPosition = cur.LocalPosition - origin;
+            if (string.Equals(cur.InstanceId, rootPartId, StringComparison.OrdinalIgnoreCase))
+            {
+                clone.ParentInstanceId = null;
+                clone.AttachmentMode = AttachmentMode.Root;
+            }
+            sub.AddPart(clone);
+            foreach (var child in GetChildren(cur.InstanceId))
+                queue.Enqueue(child);
+        }
+        return sub;
+    }
+
+    /// <summary>
+    /// VAB Subassembly import: attaches a saved subassembly directly beneath the selected parent part.
+    /// </summary>
+    public PartInstance? AttachSubassemblyBelow(PartInstance parent, VesselGraph subassembly)
+    {
+        if (subassembly.RootPart is not { } subRoot)
+            return null;
+
+        double dy = -(parent.ScaledHeightMeters * 0.5 + subRoot.ScaledHeightMeters * 0.5);
+        Vector3d baseOffset = parent.LocalPosition + new Vector3d(0.0, dy, 0.0) - subRoot.LocalPosition;
+        int stageShift = MaxStageIndex + 1;
+
+        var idMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in subassembly.Parts)
+            idMap[p.InstanceId] = Guid.NewGuid().ToString("N")[..10];
+
+        PartInstance? attachedRoot = null;
+        var ordered = subassembly.Parts.OrderBy(p => p.ParentInstanceId is null ? 0 : 1);
+        foreach (var p in ordered)
+        {
+            var copy = new PartInstance(p.Definition, idMap[p.InstanceId], p.ScaleFactor)
+            {
+                ParentInstanceId = p.ParentInstanceId is null ? parent.InstanceId : idMap[p.ParentInstanceId],
+                AttachmentMode = p.ParentInstanceId is null ? AttachmentMode.StackBottom : p.AttachmentMode,
+                LocalPosition = p.LocalPosition + baseOffset,
+                LocalRotation = p.LocalRotation,
+                StageIndex = p.StageIndex + stageShift,
+                SymmetryGroupId = p.SymmetryGroupId
+            };
+            AddPart(copy);
+            if (p.ParentInstanceId is null)
+                attachedRoot = copy;
+        }
+        return attachedRoot;
+    }
 
     public string SerializeToJson()
     {
@@ -680,7 +832,8 @@ public sealed class VesselGraph
                 Position = [p.LocalPosition.X, p.LocalPosition.Y, p.LocalPosition.Z],
                 Rotation = [p.LocalRotation.X, p.LocalRotation.Y, p.LocalRotation.Z, p.LocalRotation.W],
                 StageIndex = p.StageIndex,
-                SymmetryGroupId = p.SymmetryGroupId
+                SymmetryGroupId = p.SymmetryGroupId,
+                ScaleFactor = p.ScaleFactor
             }).ToList()
         };
         return JsonSerializer.Serialize(dto, PrettyJson);
@@ -697,7 +850,8 @@ public sealed class VesselGraph
         foreach (var sp in ordered)
         {
             var def = registry.Get(sp.PartId);
-            var inst = new PartInstance(def, sp.InstanceId)
+            double scale = sp.ScaleFactor > 0.1 ? sp.ScaleFactor : 1.0;
+            var inst = new PartInstance(def, sp.InstanceId, scale)
             {
                 ParentInstanceId = sp.ParentInstanceId,
                 AttachmentMode = Enum.TryParse<AttachmentMode>(sp.AttachmentMode, out var m) ? m : AttachmentMode.StackBottom,
@@ -734,5 +888,6 @@ public sealed class VesselGraph
         public double[] Rotation { get; set; } = [0, 0, 0, 1];
         public int StageIndex { get; set; }
         public int SymmetryGroupId { get; set; }
+        public double ScaleFactor { get; set; } = 1.0;
     }
 }

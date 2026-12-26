@@ -31,7 +31,8 @@ public static class PartMeshFactory
         {
             Name = $"Part_{part.InstanceId}",
             Position = part.LocalPosition.ToGodot(),
-            Quaternion = part.LocalRotation.ToGodot()
+            Quaternion = part.LocalRotation.ToGodot(),
+            Scale = Vector3.One * (float)part.ScaleFactor
         };
 
         var handles = new PartVisualHandles { Root = root };
@@ -73,6 +74,68 @@ public static class PartMeshFactory
                 AddCylinder(bellPivot, rBot * 0.32f, rBot * 0.88f, h * 0.64f, 20, mainMat, new Vector3(0, -h * 0.32f, 0));
                 if (includeFlightFx && def.Engine is not null)
                     AttachPlume(bellPivot, handles, rBot * 0.78f, System.Math.Max(2.2f, (float)def.Engine.MaxThrustVacuumKN * 0.015f), new Vector3(0, -h * 0.65f, 0));
+                break;
+
+            case "IonEngine":
+                AddCylinder(root, rTop, rBot, h * 0.65f, 20, mainMat, new Vector3(0, h * 0.16f, 0));
+                var ionGlow = CreateMaterial(new Color(0.28f, 0.78f, 1.0f), metallic: 0.2f, roughness: 0.15f);
+                ionGlow.EmissionEnabled = true;
+                ionGlow.Emission = new Color(0.25f, 0.76f, 1.0f);
+                ionGlow.EmissionEnergyMultiplier = 2.0f;
+                root.AddChild(new MeshInstance3D
+                {
+                    Mesh = new TorusMesh { InnerRadius = rBot * 0.48f, OuterRadius = rBot * 0.82f },
+                    MaterialOverride = ionGlow,
+                    Position = new Vector3(0, -h * 0.25f, 0)
+                });
+                if (includeFlightFx && def.Engine is not null)
+                    AttachPlume(root, handles, rBot * 0.58f, 2.6f, new Vector3(0, -h * 0.45f, 0));
+                break;
+
+            case "NuclearEngine":
+                AddCylinder(root, rTop, rTop * 0.92f, h * 0.42f, 20, mainMat, new Vector3(0, h * 0.28f, 0));
+                AddCylinder(root, rTop * 0.96f, rTop * 0.96f, h * 0.10f, 20, accentMat, new Vector3(0, h * 0.18f, 0));
+                var nukePivot = new Node3D { Name = "EngineBellPivot", Position = new Vector3(0, h * 0.04f, 0) };
+                root.AddChild(nukePivot);
+                handles.EngineBellPivot = nukePivot;
+                AddCylinder(nukePivot, rBot * 0.28f, rBot * 0.76f, h * 0.54f, 20, mainMat, new Vector3(0, -h * 0.28f, 0));
+                if (includeFlightFx && def.Engine is not null)
+                    AttachPlume(nukePivot, handles, rBot * 0.68f, 4.4f, new Vector3(0, -h * 0.58f, 0));
+                break;
+
+            case "RadarDish":
+                AddBox(root, new Vector3(0.22f, h * 0.35f, 0.22f), mainMat, Vector3.Zero);
+                AddCylinder(root, rBot * 0.15f, rBot * 1.15f, h * 0.25f, 18, accentMat, new Vector3(rBot * 0.7f, 0, 0));
+                AddCylinder(root, 0.025f, 0.035f, rBot * 0.85f, 10, mainMat, new Vector3(rBot * 0.85f, h * 0.25f, 0));
+                break;
+
+            case "SolarWing":
+                AddBox(root, new Vector3(0.18f, h * 0.50f, 0.24f), accentMat, Vector3.Zero);
+                AddBox(root, new Vector3(3.4f, h * 0.92f, 0.04f), mainMat, new Vector3(1.85f, 0, 0));
+                AddBox(root, new Vector3(3.42f, 0.06f, 0.06f), accentMat, new Vector3(1.85f, 0, 0));
+                break;
+
+            case "ScienceLab":
+                AddCylinder(root, rTop, rBot, h, 24, mainMat, Vector3.Zero);
+                AddCylinder(root, rBot * 1.015f, rBot * 1.015f, h * 0.12f, 24, accentMat, new Vector3(0, h * 0.32f, 0));
+                AddCylinder(root, rBot * 1.015f, rBot * 1.015f, h * 0.12f, 24, accentMat, new Vector3(0, -h * 0.32f, 0));
+                var labGlow = CreateMaterial(new Color(0.45f, 0.85f, 1.0f), metallic: 0.2f, roughness: 0.2f);
+                labGlow.EmissionEnabled = true;
+                labGlow.Emission = new Color(0.35f, 0.78f, 1.0f);
+                labGlow.EmissionEnergyMultiplier = 0.85f;
+                AddBox(root, new Vector3(rBot * 0.55f, h * 0.14f, rBot * 2.04f), labGlow, Vector3.Zero);
+                break;
+
+            case "CentrifugeRing":
+                AddCylinder(root, rTop * 0.68f, rBot * 0.68f, h, 20, mainMat, Vector3.Zero);
+                root.AddChild(new MeshInstance3D
+                {
+                    Mesh = new TorusMesh { InnerRadius = rBot * 1.55f, OuterRadius = rBot * 2.25f },
+                    MaterialOverride = mainMat,
+                    Position = Vector3.Zero
+                });
+                AddBox(root, new Vector3(rBot * 3.8f, 0.24f, 0.24f), accentMat, Vector3.Zero);
+                AddBox(root, new Vector3(0.24f, 0.24f, rBot * 3.8f), accentMat, Vector3.Zero);
                 break;
 
             case "SolidBooster":
@@ -244,20 +307,21 @@ public static class PartMeshFactory
     public static CollisionShape3D BuildCollisionShape(PartInstance part)
     {
         var def = part.Definition;
+        float s = (float)part.ScaleFactor;
         Shape3D shape = def.Shape switch
         {
-            "Box" or "Fin" or "Panel" or "Wing" or "Elevon" or "RcsBlock" => new BoxShape3D
+            "Box" or "Fin" or "Panel" or "Wing" or "Elevon" or "RcsBlock" or "SolarWing" or "RadarDish" => new BoxShape3D
             {
                 Size = new Vector3(
-                    System.Math.Max(0.12f, (float)def.RadiusMeters * 1.2f),
-                    System.Math.Max(0.12f, (float)def.HeightMeters),
-                    System.Math.Max(0.12f, (float)def.RadiusMeters * 0.4f))
+                    System.Math.Max(0.12f, (float)def.RadiusMeters * 1.2f * s),
+                    System.Math.Max(0.12f, (float)def.HeightMeters * s),
+                    System.Math.Max(0.12f, (float)def.RadiusMeters * 0.4f * s))
             },
-            "SphereTank" => new SphereShape3D { Radius = System.Math.Max(0.12f, (float)def.RadiusMeters) },
+            "SphereTank" => new SphereShape3D { Radius = System.Math.Max(0.12f, (float)def.RadiusMeters * s) },
             _ => new CylinderShape3D
             {
-                Radius = System.Math.Max(0.10f, (float)def.RadiusMeters),
-                Height = System.Math.Max(0.12f, (float)def.HeightMeters)
+                Radius = System.Math.Max(0.10f, (float)def.RadiusMeters * s),
+                Height = System.Math.Max(0.12f, (float)def.HeightMeters * s)
             }
         };
 

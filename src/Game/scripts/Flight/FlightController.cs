@@ -92,6 +92,16 @@ public partial class FlightController : Node3D
     private double _contractCheckCooldown;
     private double _hudScienceRefreshCooldown;
 
+    // KSP Mod QoL & Automation Engines (MechJeb, Trajectories, BetterBurnTime, SCANsat, [x] Science!)
+    private readonly FlightComputer _flightComputer = new();
+    private AutopilotOutput _lastAutopilotOut;
+    private BurnGuidanceTelemetry _lastBurnGuidance = new(false, 0.0, 0.0, false, 0.0, 0.0, 0.0, 0.0);
+    private LandingPrediction? _lastLandingPrediction;
+    private double _trajectoryPredictCooldown;
+    private double _scanSatCooldown;
+    private double _scienceLabCooldown = 20.0;
+    private string _lastScienceAlertKey = "";
+
     private ManeuverNode? _activeManeuver;
     private List<ConicPatch> _cachedPatches = [];
     private double _patchRecomputeCooldown;
@@ -102,6 +112,7 @@ public partial class FlightController : Node3D
     // Lighting, sky & camera
     private WorldEnvironment _worldEnv = null!;
     private DirectionalLight3D _sunLight = null!;
+    private OmniLight3D _planetShineLight = null!;
     private Camera3D _flightCamera = null!;
     private float _camYaw = 0.7f;
     private float _camPitch = 0.28f;
@@ -120,7 +131,11 @@ public partial class FlightController : Node3D
         _nextStageToFire = _vesselGraph.MaxStageIndex;
         _landingLegsDeployed = session.LaunchFromRunway || _vesselGraph.IsSpaceplane;
 
-        _audio = new FlightAudioEngine { Name = "FlightAudioEngine" };
+        _audio = new FlightAudioEngine
+        {
+            Name = "FlightAudioEngine",
+            IsCrewedVessel = _vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0)
+        };
         AddChild(_audio);
 
         SetupEnvironmentAndCamera();
@@ -152,6 +167,16 @@ public partial class FlightController : Node3D
             ShadowEnabled = false
         };
         AddChild(_sunLight);
+
+        // PlanetShine mod: subtle planetary albedo bounce light illuminating underside of spacecraft in low orbit
+        _planetShineLight = new OmniLight3D
+        {
+            Name = "PlanetShineAlbedoLight",
+            LightEnergy = 0.75f,
+            OmniRange = 80.0f,
+            ShadowEnabled = false
+        };
+        AddChild(_planetShineLight);
 
         _flightCamera = new Camera3D { Fov = 58.0f, Near = 0.25f, Far = 60_000.0f, Current = true };
         AddChild(_flightCamera);
@@ -249,14 +274,21 @@ public partial class FlightController : Node3D
         _hud.OnToggleMap += ToggleMapView;
         _hud.OnStagePressed += FireNextStage;
         _hud.OnSasModeSelected += mode => _sas.SetMode(mode, _vesselNode.Quaternion.ToSim());
+        _hud.OnAutopilotModeSelected += SelectAutopilotMode;
         _hud.OnToggleRcs += ToggleRcs;
         _hud.OnUndockPressed += UndockActiveVessel;
         _hud.OnToggleEva += ToggleEva;
         _hud.OnPlantFlag += PlantFlagOnEva;
         _hud.OnToggleMute += () => _audio.Muted = !_audio.Muted;
+        _hud.OnToggleChatterer += () =>
+        {
+            _audio.ChattererEnabled = !_audio.ChattererEnabled;
+            _hud.ShowBanner(_audio.ChattererEnabled ? "📻 Chatterer Radio Comms ON" : "📻 Chatterer Radio Comms OFF", 2.0);
+        };
         _hud.OnWarpDelta += AdjustWarp;
         _hud.OnWarpToSpecial += StartWarpToSpecial;
         _hud.OnRunExperiment += RunScienceExperiment;
+        _hud.OnRunAllScience += RunAllAvailableScience;
         _hud.OnQuickSave += PerformQuickSave;
         _hud.OnQuickLoad += PerformQuickLoad;
         _hud.OnRecoverVessel += RecoverVessel;
@@ -271,6 +303,40 @@ public partial class FlightController : Node3D
 
         string site = GameSession.Instance.LaunchFromRunway ? "Aurelia Runway" : "Aurelia Pad";
         _hud.ShowBanner($"{_vesselGraph.Name} ready on {site} — Run Science on the right, then Z + SPACE to launch!", 5.5);
+    }
+
+    private void SelectAutopilotMode(AutopilotMode mode)
+    {
+        var session = GameSession.Instance;
+        if (!FlightComputer.IsModeUnlocked(mode, session.TechTree, session.Mode))
+        {
+            string req = FlightComputer.GetRequiredTechName(mode);
+            _hud.ShowBanner($"🔒 MechJeb {mode} requires researching '{req}' in R&D!", 3.5);
+            return;
+        }
+
+        if (mode == AutopilotMode.CircularizeAtAp)
+        {
+            KeplerElements orbit = _cachedPatches.Count > 0
+                ? _cachedPatches[0].Elements
+                : OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
+            var node = FlightComputer.CreateCircularizeAtApNode(orbit, _currentBody, _ut);
+            if (node is null)
+            {
+                _hud.ShowBanner("Cannot compute Circularize-at-Ap node on current trajectory!", 2.5);
+                return;
+            }
+            _activeManeuver = node;
+            _patchRecomputeCooldown = 0.0;
+        }
+
+        _flightComputer.Mode = mode;
+        if (mode != AutopilotMode.Off)
+        {
+            _sas.SetEnabled(true, _vesselNode.Quaternion.ToSim());
+            _audio.TriggerChatterBurst();
+        }
+        _hud.ShowBanner(mode == AutopilotMode.Off ? "Flight Computer: Manual Control" : $"Flight Computer ENGAGED: {mode}", 2.5);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -470,7 +536,26 @@ public partial class FlightController : Node3D
                 p.Resources["ElectricCharge"] = System.Math.Min(p.GetMaxResource("ElectricCharge"), p.GetResource("ElectricCharge") + solarGen);
         }
 
-        // 2. Engine thrust (liquid rockets, SRBs, and air-breathing turbojets)
+        // 1.5. Career-Gated MechJeb Flight Computer Guidance (Ascent, Auto-Node, Circularize, Suicide Burn)
+        KeplerElements liveOrbit = _cachedPatches.Count > 0
+            ? _cachedPatches[0].Elements
+            : OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
+        _lastAutopilotOut = _flightComputer.ComputeStep(
+            _currentBody, _vesselPosBodyRel, _vesselVelBodyRel, ori,
+            liveOrbit, _vesselGraph, _activeManeuver, _lastBurnGuidance, _ut, _isLanded);
+        if (_lastAutopilotOut.Active)
+        {
+            if (_lastAutopilotOut.ThrottleOverride is { } thrOv)
+                _throttle = thrOv;
+            if (_lastAutopilotOut.RequestAutoStage && _nextStageToFire >= 0)
+                FireNextStage();
+        }
+        else if (_lastAutopilotOut.ThrottleOverride is { } cutoffThr)
+        {
+            _throttle = cutoffThr;
+        }
+
+        // 2. Engine thrust (liquid rockets, SRBs, Nuclear LV-N, Hall-Effect Ion, and air-breathing turbojets)
         Vector3d totalThrustWorld = Vector3d.Zero;
         double activeGimbalTorqueNm = 0.0;
         double rocketAudioSum = 0.0;
@@ -485,7 +570,8 @@ public partial class FlightController : Node3D
 
             if (_vesselGraph.TryConsumeEnginePropellant(part, _throttle, dt, out double frac, pressureAtm))
             {
-                double thrustN = eng.GetThrustNewtonsAtPressure(pressureAtm, mach) * frac;
+                double scaleSq = part.ScaleFactor * part.ScaleFactor;
+                double thrustN = eng.GetThrustNewtonsAtPressure(pressureAtm, mach) * scaleSq * frac;
                 if (thrustN > 1.0)
                 {
                     part.CurrentThrottleFraction = frac;
@@ -527,8 +613,10 @@ public partial class FlightController : Node3D
                 rcsTorqueAuthority = maxRcsN * 1.4;
         }
 
-        // 4. SAS PID Attitude Controller
-        Vector3d? sasTargetDir = ResolveSasTargetDirection(_vesselPosBodyRel, _vesselVelBodyRel, airRelVel);
+        // 4. SAS PID Attitude Controller (or MechJeb Autopilot Target Heading)
+        Vector3d? sasTargetDir = _lastAutopilotOut.Active && _lastAutopilotOut.TargetHeadingWorld is { } mjDir
+            ? mjDir
+            : ResolveSasTargetDirection(_vesselPosBodyRel, _vesselVelBodyRel, airRelVel);
         double totalControlTorqueNm = massProps.TotalReactionWheelTorqueNm + activeGimbalTorqueNm + rcsTorqueAuthority;
         Vector3d ctrlCmd = _sas.ComputeTorqueCommand(
             ori,
@@ -645,7 +733,8 @@ public partial class FlightController : Node3D
             _vesselNode.ApplyTorque((controlTorqueWorld + aero.NetTorqueWorld).ToGodot());
         }
 
-        _vesselNode.UpdatePartVisuals(pressureAtm, ctrlCmd, _landingLegsDeployed, (float)dt, _rcsFiringNow);
+        Vector3d airVelLocal = ori.Conjugate.Rotate(airRelVel);
+        _vesselNode.UpdatePartVisuals(pressureAtm, ctrlCmd, _landingLegsDeployed, (float)dt, _rcsFiringNow, _lastThermalFrac, airVelLocal);
     }
 
     private void UpdateTargetStationAndDocking(double dt)
@@ -765,6 +854,7 @@ public partial class FlightController : Node3D
             Vector3d sideDir = CelestialBody.GetLocalSurfaceFrame(_vesselPosBodyRel).East;
             _evaNode.SpawnFromVessel(cmdr, _vesselPosBodyRel, _vesselVelBodyRel, _floatingOriginBodyRel, sideDir);
             _isOnEva = true;
+            cmdr.EvaCount++;
             _camDist = 7.0f;
             _hudScienceRefreshCooldown = 0.0;
             _hud.ShowBanner($"{cmdr.Name} on EVA! WASD Move • Shift/Ctrl Jetpack • F Plant Flag • B Board", 5.0);
@@ -818,12 +908,69 @@ public partial class FlightController : Node3D
 
     private void UpdateCareerContracts(double dt)
     {
+        var session = GameSession.Instance;
+
+        // 0. Kerbal Alarm Clock: check every physics step so high Time Warp stops right on time!
+        var firedAlarms = session.Alarms.PollTriggered(_ut);
+        if (firedAlarms.Count > 0)
+        {
+            ExitRailsWarp();
+            _warpTargetUt = double.NaN;
+            session.SaveCareerToDisk();
+            _audio.TriggerChatterBurst();
+            _hud.ShowBanner($"⏰ ALARM: {firedAlarms[0].Title} — Time Warp Halted!", 5.0);
+        }
+
+        // SCANsat Orbital Mapping Sweep (active when carrying radar/multispectral scanners in orbit)
+        _scanSatCooldown -= dt;
+        if (_scanSatCooldown <= 0.0)
+        {
+            _scanSatCooldown = 0.6;
+            var scanners = _vesselGraph.GetActiveScannerTypes();
+            if (scanners.Count > 0)
+            {
+                foreach (var st in scanners)
+                {
+                    var rewards = session.ScanSat.SampleOrbitSwath(_currentBody, _vesselPosBodyRel, _ut, st);
+                    foreach (var rew in rewards)
+                    {
+                        double scaledSci = System.Math.Round(rew.ScienceReward * session.Strategies.TransmittedScienceMultiplier, 1);
+                        session.AwardCareerRewards(0.0, scaledSci, 3.0);
+                        _audio.TriggerChatterBurst(forceProbeBeep: true);
+                        _hud.ShowBanner($"🛰 SCANSAT {rew.BodyName} ({rew.ScanType}) {rew.PercentThreshold}% MAPPED! (+{scaledSci:F1} Sci)", 5.0);
+                    }
+                }
+            }
+            if (_hud.ScanSatWindow.Visible)
+                _hud.ScanSatWindow.RefreshMap(session.ScanSat, _currentBody, _vesselPosBodyRel, _ut);
+        }
+
+        // MPL-LG-2 Orbital Science Lab passive orbital research generation
+        if (_vesselGraph.HasScienceLab && !_isLanded)
+        {
+            double altCheck = _currentBody.GetAltitudeAboveSeaLevel(_vesselPosBodyRel);
+            if (!_currentBody.Atmosphere.HasAtmosphere || altCheck >= _currentBody.Atmosphere.HeightMeters)
+            {
+                _scienceLabCooldown -= dt;
+                if (_scienceLabCooldown <= 0.0)
+                {
+                    _scienceLabCooldown = 20.0;
+                    double ec = _vesselGraph.Parts.Sum(p => p.GetResource("ElectricCharge"));
+                    if (ec >= 5.0)
+                    {
+                        double labSci = System.Math.Round(0.8 * _currentBody.ScienceMultiplierSpaceLow, 1);
+                        session.AwardCareerRewards(0.0, labSci, 0.5);
+                        _hud.ShowBanner($"🔬 MPL-LG-2 Orbital Lab Research: +{labSci:F1} Sci!", 3.0);
+                    }
+                }
+            }
+        }
+
         _contractCheckCooldown -= dt;
         if (_contractCheckCooldown > 0.0)
             return;
         _contractCheckCooldown = 0.75;
 
-        var session = GameSession.Instance;
         KeplerElements orbit = _cachedPatches.Count > 0
             ? _cachedPatches[0].Elements
             : OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
@@ -843,15 +990,55 @@ public partial class FlightController : Node3D
             distFromPad = Vector3d.Distance(curBodyFixed, _launchPadPosBodyFixed);
         }
 
+        // Final Frontier Mod: Award dynamic Astronaut Service Ribbons during crewed flight
+        if (_vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0))
+        {
+            var cmdr = session.CrewRoster.GetActiveCommander();
+            if (_lastGLoad > cmdr.MaxGLoadSurvived) cmdr.MaxGLoadSurvived = _lastGLoad;
+
+            void TryRibbon(string id, string title, string code, string hex)
+            {
+                if (session.CrewRoster.AwardRibbon(cmdr, id, title, code, hex, _currentBody.Id, _ut))
+                {
+                    session.SaveCareerToDisk();
+                    _hud.ShowBanner($"🎖 RIBBON EARNED ({cmdr.Name}): {title}!", 4.5);
+                }
+            }
+
+            if (_launched && altAsl >= 500.0)
+                TryRibbon("first_flight", "First Atmospheric Flight", "FLT", "#62B6FF");
+            if (_currentBody.IsHomeworld && altAsl >= 70_000.0)
+                TryRibbon("karman_line", "Crossed Kármán Line (Space)", "SPC", "#9E7BFF");
+            if (_currentBody.IsHomeworld && isStableOrbit)
+                TryRibbon("aurelia_orbit", "Orbital Astronaut", "ORB", "#FFD147");
+            if (_hasDockedThisMission)
+                TryRibbon("docking_ace", "Orbital Docking Ace", "DCK", "#4CE8C4");
+            if (_lastGLoad >= 6.0 && !_isLanded)
+                TryRibbon("high_g_6", "High-G Survivor (6G+)", "6G+", "#FF6B5A");
+            if (string.Equals(_currentBody.Id, "selene", StringComparison.OrdinalIgnoreCase))
+                TryRibbon("selene_soi", "Selene Lunar Explorer", "SLN", "#D8DEE9");
+            if (string.Equals(_currentBody.Id, "mintaka", StringComparison.OrdinalIgnoreCase))
+                TryRibbon("mintaka_soi", "Mintaka Deep-Space Explorer", "MNT", "#88E5FF");
+        }
+
+        double lunarMult = !_currentBody.IsHomeworld ? session.Strategies.LunarRewardMultiplier : 1.0;
+
         // 1. Evaluate automatic World-Firsts Record-Keeping Society milestones
         var worldFirsts = session.WorldFirsts.Evaluate(_currentBody.Id, altAsl, surfaceSpeedMs, distFromPad, isStableOrbit);
         foreach (var wf in worldFirsts)
         {
-            session.AwardCareerRewards(wf.RewardFunds, wf.RewardScience, wf.RewardReputation);
-            _hud.ShowBanner($"★ WORLD FIRST: {wf.Title} (+${wf.RewardFunds:N0}, +{wf.RewardScience:F1} Sci, +{wf.RewardReputation:F0} Rep)!", 5.0);
+            double wfFunds = System.Math.Round(wf.RewardFunds * lunarMult);
+            double wfSci = System.Math.Round(wf.RewardScience * lunarMult, 1);
+            session.AwardCareerRewards(wfFunds, wfSci, wf.RewardReputation);
+            _audio.TriggerChatterBurst();
+            _hud.ShowBanner($"★ WORLD FIRST: {wf.Title} (+${wfFunds:N0}, +{wfSci:F1} Sci, +{wf.RewardReputation:F0} Rep)!", 5.0);
         }
 
-        // 2. Evaluate active Mission Control contracts
+        // 2. Evaluate active Mission Control contracts (including SCANsat mapping coverage!)
+        double maxScanPct = System.Math.Max(
+            session.ScanSat.GetCoveragePercent(_currentBody.Id, ScanType.Altimetry),
+            session.ScanSat.GetCoveragePercent(_currentBody.Id, ScanType.Biome));
+
         var snap = new FlightContractSnapshot(
             CurrentBodyId: _currentBody.Id,
             AltitudeAslMeters: altAsl,
@@ -864,13 +1051,20 @@ public partial class FlightController : Node3D
             HasDockedThisMission: _hasDockedThisMission,
             HasGatheredScienceOnBodyThisMission: _hasGatheredScienceOnCurrentBody,
             ActiveVesselPartIds: _vesselGraph.GetPartIdSet(),
-            BodiesWithPlantedFlags: session.CrewRoster.GetBodiesWithFlags());
+            BodiesWithPlantedFlags: session.CrewRoster.GetBodiesWithFlags(),
+            ScanCoveragePercentOnBody: maxScanPct);
 
         var completed = session.Contracts.EvaluateFlight(snap, session.Reputation);
         foreach (var c in completed)
         {
-            session.AwardCareerRewards(c.RewardFunds, c.RewardScience, c.RewardReputation);
-            _hud.ShowBanner($"★ CONTRACT COMPLETE: {c.Title} (+${c.RewardFunds:N0}, +{c.RewardScience:F0} Sci, +{c.RewardReputation:F0} Rep)!", 5.5);
+            double cMult = !string.Equals(c.TargetBodyId, "aurelia", StringComparison.OrdinalIgnoreCase)
+                ? session.Strategies.LunarRewardMultiplier
+                : 1.0;
+            double cFunds = System.Math.Round(c.RewardFunds * cMult);
+            double cSci = System.Math.Round(c.RewardScience * cMult, 1);
+            session.AwardCareerRewards(cFunds, cSci, c.RewardReputation);
+            _audio.TriggerChatterBurst();
+            _hud.ShowBanner($"★ CONTRACT COMPLETE: {c.Title} (+${cFunds:N0}, +{cSci:F0} Sci, +{c.RewardReputation:F0} Rep)!", 5.5);
         }
     }
 
@@ -975,7 +1169,12 @@ public partial class FlightController : Node3D
         var detached = _vesselGraph.ActivateStage(stage);
         if (detached.Count > 0)
         {
+            var session = GameSession.Instance;
             Quaterniond ori = _vesselNode.Quaternion.ToSim();
+            double distFromPad = _currentBody.IsHomeworld
+                ? Vector3d.Distance(_currentBody.RotateToBodyFixed(_vesselPosBodyRel, _ut), _launchPadPosBodyFixed)
+                : 0.0;
+
             foreach (var (debGraph, localImpulse) in detached)
             {
                 var debNode = new VesselNode3D { Name = $"Debris_S{stage}" };
@@ -986,6 +1185,18 @@ public partial class FlightController : Node3D
                 debNode.LinearVelocity = _vesselNode.LinearVelocity;
                 debNode.ApplyCentralImpulse(ori.Rotate(localImpulse).ToGodot());
                 _debrisVessels.Add((debNode, 25.0));
+
+                // StageRecovery mod: automatically recover boosters with chutes or probe + reserve fuel!
+                if (session.Mode == GameMode.Career && _currentBody.IsHomeworld)
+                {
+                    var rec = StageRecoverySolver.EvaluateDetachedStage(
+                        debGraph, _currentBody, distFromPad, session.Strategies.RecoveryRefundMultiplier);
+                    if (rec.Recovered && rec.FundsRefunded > 0.0)
+                    {
+                        session.AwardCareerRewards(rec.FundsRefunded, 0.0, 1.0);
+                        _hud.ShowBanner($"🪂 {rec.SummaryMessage}", 4.5);
+                    }
+                }
             }
             _vesselNode.RebuildCompoundBody();
         }
@@ -1170,11 +1381,12 @@ public partial class FlightController : Node3D
                 return;
             }
             _transmittedScienceReports.Add(committed);
-            session.AwardCareerRewards(0.0, committed.SciencePoints, 0.5);
+            double txSci = System.Math.Round(committed.SciencePoints * session.Strategies.TransmittedScienceMultiplier, 1);
+            session.AwardCareerRewards(0.0, txSci, 0.5);
             _hasGatheredScienceOnCurrentBody = true;
             _contractCheckCooldown = 0.0;
             _hudScienceRefreshCooldown = 0.0;
-            _hud.ShowBanner($"📡 TRANSMITTED: {committed.Title} ({committed.Biome}) +{committed.SciencePoints:F1} Sci ({def.TransmissionEfficiency * 100.0:F0}%)!", 4.5);
+            _hud.ShowBanner($"📡 TRANSMITTED: {committed.Title} ({committed.Biome}) +{txSci:F1} Sci ({def.TransmissionEfficiency * 100.0:F0}%)!", 4.5);
         }
     }
 
@@ -1253,8 +1465,66 @@ public partial class FlightController : Node3D
             statuses.Add(new ExperimentHudStatus(def.Id, shortTitle, canKeep, canTx, keepPts, txPts, hint));
         }
 
+        // [x] Science! Mod: Alert when entering a new Body/Biome/Situation with uncollected Science
+        int readyNow = statuses.Count(s => s.CanKeep);
+        string sitKey = $"{_currentBody.Id}:{biome}:{sit}";
+        if (readyNow > 0 && sitKey != _lastScienceAlertKey)
+        {
+            _lastScienceAlertKey = sitKey;
+            double totalReadyPts = statuses.Where(s => s.CanKeep).Sum(s => s.KeepPoints);
+            if (_launched)
+                _hud.ShowBanner($"🧪 [x] SCIENCE! {readyNow} New Experiment(s) Ready in {biome} ({sit}): +{totalReadyPts:F1} Sci!", 3.5);
+        }
+
         double storedPts = _storedScienceReports.Sum(r => r.SciencePoints);
         _hud.UpdateSciencePanel(_currentBody.Name, biome, sit, _storedScienceReports.Count, storedPts, hasAntenna, statuses);
+    }
+
+    private void RunAllAvailableScience()
+    {
+        var session = GameSession.Instance;
+        double altAsl = _currentBody.GetAltitudeAboveSeaLevel(_vesselPosBodyRel);
+        double altAgl = _currentBody.GetAltitudeAboveTerrain(_vesselPosBodyRel, _ut);
+        var sit = ScienceLedger.ClassifySituation(_currentBody, altAsl, altAgl, _isLanded);
+        string biome = ScienceLedger.ClassifyBiome(_currentBody, _vesselPosBodyRel, _ut);
+        bool hasCrew = _vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0);
+        bool canSurfaceSample = session.Facilities.CanTakeSurfaceSamples(session.Mode);
+
+        int collected = 0;
+        double totalPts = 0.0;
+
+        foreach (var def in session.ScienceExperiments)
+        {
+            if (def.RequiresEva && !_isOnEva) continue;
+            if (def.RequiresCrew && !hasCrew) continue;
+            if (def.RequiresSurfaceSampleUnlock && !canSurfaceSample) continue;
+            if (!string.IsNullOrEmpty(def.RequiredPartId) && !_vesselGraph.HasPart(def.RequiredPartId)) continue;
+            if (!def.Situations.Contains(sit.ToString(), StringComparer.OrdinalIgnoreCase)) continue;
+
+            var preview = session.CareerScience.PreviewExperiment(
+                def.Id, def.Title, def.BaseValue, def.MaxValue, def.TransmissionEfficiency,
+                _currentBody, biome, sit, def.BiomeDependent, transmit: false);
+            if (preview is null) continue;
+            if (_storedScienceReports.Any(r => string.Equals(r.Key, preview.Key, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            _storedScienceReports.Add(preview);
+            _hasGatheredScienceOnCurrentBody = true;
+            collected++;
+            totalPts += preview.SciencePoints;
+        }
+
+        if (collected > 0)
+        {
+            _contractCheckCooldown = 0.0;
+            _hudScienceRefreshCooldown = 0.0;
+            _audio.TriggerChatterBurst();
+            _hud.ShowBanner($"🧪 [x] SCIENCE! Stored {collected} experiment(s) on board (+{totalPts:F1} Sci on Recovery)!", 4.0);
+        }
+        else
+        {
+            _hud.ShowBanner($"All available experiments in {biome} ({sit}) already stored!", 2.5);
+        }
     }
 
     private void PerformQuickSave()
@@ -1331,18 +1601,24 @@ public partial class FlightController : Node3D
             vesselFlightRecoverySci = session.CareerScience.AwardVesselRecoveryBonus(
                 _maxAltitude, _achievedOrbitThisMission, _bodiesVisited);
 
-            // Compute KSP distance-based part funds refund (98% near Space Center -> 50% far side)
+            // Compute KSP distance-based part funds refund (98% near Space Center -> 50% far side) + Strategy Bonus!
             Vector3d curBodyFixed = _currentBody.RotateToBodyFixed(_vesselPosBodyRel, _ut);
             double distFromPad = Vector3d.Distance(curBodyFixed, _launchPadPosBodyFixed);
-            refundFraction = ScienceLedger.ComputeRecoveryRefundFraction(distFromPad, _currentBody.RadiusMeters);
+            double baseRefundFrac = ScienceLedger.ComputeRecoveryRefundFraction(distFromPad, _currentBody.RadiusMeters);
+            refundFraction = System.Math.Clamp(baseRefundFrac * session.Strategies.RecoveryRefundMultiplier, 0.50, 0.98);
             fundsRefunded = session.Mode == GameMode.Career
                 ? System.Math.Round(_vesselGraph.TotalCostFunds * refundFraction)
                 : 0.0;
 
             repGained = _launched ? (2.0 + (_achievedOrbitThisMission ? 5.0 : 0.0)) : 0.0;
             session.AwardCareerRewards(fundsRefunded, recoveredScienceFromReports + vesselFlightRecoverySci, repGained);
-            if (_launched)
-                session.CrewRoster.GetActiveCommander().MissionsFlown++;
+            if (_launched && _vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0))
+            {
+                var cmdr = session.CrewRoster.GetActiveCommander();
+                cmdr.MissionsFlown++;
+                cmdr.TotalFlightSeconds += _met;
+                session.SaveCareerToDisk();
+            }
 
             // Final contract check for Safe Recovery & Gather Science contracts
             _contractCheckCooldown = 0.0;
@@ -1405,6 +1681,17 @@ public partial class FlightController : Node3D
         var skyCol = SimMathBridge.ToColor(_currentBody.AtmosphereColorRgb) * 0.85f;
         _worldEnv.Environment.BackgroundColor = spaceCol.Lerp(skyCol, skyFactor);
 
+        // PlanetShine mod: position subtle planetary albedo bounce light beneath the vessel
+        Vector3 nadirDir = (-_vesselPosBodyRel.Normalized).ToGodot();
+        _planetShineLight.Position = _vesselNode.Position + nadirDir * 16.0f;
+        Color albedoCol = _currentBody.Atmosphere.HasAtmosphere
+            ? SimMathBridge.ToColor(_currentBody.AtmosphereColorRgb)
+            : SimMathBridge.ToColor(_currentBody.SurfaceColorRgb);
+        _planetShineLight.LightColor = albedoCol;
+        float altFade = Mathf.Clamp(1.0f - (float)(altAsl / (_currentBody.RadiusMeters * 0.85)), 0.05f, 1.0f);
+        float daySide = Mathf.Clamp((float)(Vector3d.Dot(_vesselPosBodyRel.Normalized, sunDir) * 0.7 + 0.35), 0.05f, 1.0f);
+        _planetShineLight.LightEnergy = 0.85f * altFade * daySide;
+
         _planetRenderer.UpdateForVessel(_vesselPosBodyRel, _floatingOriginBodyRel, _ut, sunDir);
 
         // Chase camera follows Astronaut during EVA or Spacecraft during flight
@@ -1436,6 +1723,35 @@ public partial class FlightController : Node3D
 
         _mapView.UpdateMapState(_currentBody.Id, _vesselPosBodyRel, _vesselVelBodyRel, _ut, _activeManeuver, _cachedPatches);
 
+        // Trajectories mod: predict atmospheric + rotating-body touchdown point when suborbital/descending
+        _trajectoryPredictCooldown -= dt;
+        if (_trajectoryPredictCooldown <= 0.0)
+        {
+            _trajectoryPredictCooldown = 0.45;
+            double peAltCheck = curOrbit.PeriapsisAltitude(_currentBody.RadiusMeters);
+            bool onImpactCourse = !_isLanded && (peAltCheck < (_currentBody.Atmosphere.HasAtmosphere ? _currentBody.Atmosphere.HeightMeters * 0.85 : 500.0));
+            if (onImpactCourse)
+            {
+                _lastLandingPrediction = TrajectoryPredictor.PredictLanding(
+                    _currentBody, _vesselPosBodyRel, _vesselVelBodyRel, _ut, _vesselGraph,
+                    _currentBody.IsHomeworld ? _launchPadPosBodyFixed : null);
+            }
+            else
+            {
+                _lastLandingPrediction = null;
+            }
+        }
+        _planetRenderer.UpdateLandingMarker(
+            _lastLandingPrediction is { WillImpact: true },
+            _lastLandingPrediction?.ImpactPositionBodyFixed ?? Vector3d.Zero,
+            _ut,
+            _floatingOriginBodyRel);
+        _mapView.UpdateMapImpactMarker(_currentBody.Id, _lastLandingPrediction, _ut);
+
+        // BetterBurnTime & Suicide Burn guidance
+        _lastBurnGuidance = TrajectoryPredictor.ComputeBurnGuidance(
+            _currentBody, _vesselPosBodyRel, _vesselVelBodyRel, altAgl, _isLanded, _vesselGraph, _activeManeuver, _ut);
+
         // Update 3D NavBall with orbital, maneuver, AND target station rendezvous markers
         var srfFrame = CelestialBody.GetLocalSurfaceFrame(_vesselPosBodyRel);
         Vector3d srfVel = _vesselVelBodyRel - _currentBody.GetRotatingFrameVelocity(_vesselPosBodyRel);
@@ -1456,20 +1772,7 @@ public partial class FlightController : Node3D
             targetDirWorld: _lastRendezvous?.TargetDirectionWorld,
             targetRelProgradeWorld: _lastRendezvous?.RelativeProgradeWorld);
 
-        double burnDur = 0.0;
-        if (_activeManeuver is not null)
-        {
-            var eng = _vesselGraph.Parts.FirstOrDefault(p => p.IsEngineActive && p.Definition.Engine is not null)
-                   ?? _vesselGraph.Parts.FirstOrDefault(p => p.Definition.Engine is not null);
-            if (eng?.Definition.Engine is { } eSpec)
-            {
-                burnDur = _activeManeuver.EstimateBurnDurationSeconds(
-                    _vesselNode.MassProps.TotalMassKg,
-                    eSpec.MaxThrustVacuumKN * 1000.0,
-                    eSpec.IspVacuum);
-            }
-        }
-
+        double burnDur = _lastBurnGuidance.HasManeuverGuidance ? _lastBurnGuidance.ManeuverBurnDurationSeconds : 0.0;
         double verticalSpeed = Vector3d.Dot(srfVel, srfFrame.Up);
         double warpFactor = _onRails
             ? RailWarpLevels[System.Math.Clamp(_warpIndex, 0, RailWarpLevels.Length - 1)]
@@ -1485,6 +1788,16 @@ public partial class FlightController : Node3D
             _hudScienceRefreshCooldown = 0.25;
             RefreshHudSciencePanel(altAsl, altAgl);
         }
+
+        _hud.UpdateModGuidance(
+            autopilotMode: _flightComputer.Mode,
+            autopilotStatus: string.IsNullOrEmpty(_lastAutopilotOut.StatusText) ? "Flight Computer: Standby" : _lastAutopilotOut.StatusText,
+            burnGuidance: _lastBurnGuidance,
+            landingPrediction: _lastLandingPrediction,
+            chattererEnabled: _audio.ChattererEnabled,
+            rendezvous: _lastRendezvous,
+            vesselOrientation: _vesselNode.Quaternion.ToSim(),
+            activeAlarmCount: session.Alarms.Alarms.Count);
 
         _hud.UpdateTelemetry(
             bodyName: _currentBody.Name,

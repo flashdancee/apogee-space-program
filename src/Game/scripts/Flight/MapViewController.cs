@@ -27,6 +27,7 @@ public partial class MapViewController : Node3D
     private MeshInstance3D _apMarker = null!;
     private MeshInstance3D _peMarker = null!;
     private MeshInstance3D _maneuverMarker = null!;
+    private MeshInstance3D _impactMarker = null!;
     private Node3D _patchLinesRoot = null!;
 
     // Camera orbit parameters
@@ -36,9 +37,10 @@ public partial class MapViewController : Node3D
     private bool _dragging;
     private Vector2 _lastMouse;
 
-    // Map UI panel for 6-axis maneuver planning & focus/target selection
+    // Map UI panel for 6-axis maneuver planning, Transfer Window Planner & Kerbal Alarm Clock
     private CanvasLayer _mapUi = null!;
     private Label _encounterLabel = null!;
+    private Label _transferWindowLabel = null!;
     private SpinBox _proSpin = null!;
     private SpinBox _nrmSpin = null!;
     private SpinBox _radSpin = null!;
@@ -46,6 +48,7 @@ public partial class MapViewController : Node3D
     private bool _suppressSpinEvents;
 
     private ManeuverNode? _currentNode;
+    private TransferWindowInfo? _lastTransferWindow;
     private double _lastUt;
     private KeplerElements _lastOrbit;
     private string _lastVesselBodyId = "aurelia";
@@ -96,11 +99,14 @@ public partial class MapViewController : Node3D
         _peMarker = CreateMarkerSphere(0.65f, new Color(1.0f, 0.72f, 0.20f));
         _maneuverMarker = CreateMarkerSphere(0.85f, new Color(0.35f, 0.55f, 1.0f));
         _maneuverMarker.Visible = false;
+        _impactMarker = CreateMarkerSphere(0.70f, new Color(1.0f, 0.22f, 0.18f));
+        _impactMarker.Visible = false;
 
         AddChild(_vesselIcon);
         AddChild(_apMarker);
         AddChild(_peMarker);
         AddChild(_maneuverMarker);
+        AddChild(_impactMarker);
 
         BuildMapPlannerUi();
     }
@@ -278,6 +284,37 @@ public partial class MapViewController : Node3D
                 : $"Target {target.Name}: No approach in patch";
             _encounterLabel.AddThemeColorOverride("font_color", new Color(0.84f, 0.90f, 0.98f));
         }
+
+        // Transfer Window Planner mod readout for target Moon
+        if (vesselBody.IsHomeworld && _system.TryGetBody(TargetBodyId, out var moonTarget) && moonTarget.ParentId == vesselBody.Id)
+        {
+            var tw = TrajectoryPredictor.ComputeMoonTransferWindow(vesselBody, moonTarget, vesselRelPos, ut);
+            _lastTransferWindow = tw;
+            _transferWindowLabel.Text =
+                $"TRANSFER ({tw.TargetBodyName}): Phase {tw.CurrentPhaseAngleDeg:F0}° (Opt {tw.OptimalPhaseAngleDeg:F0}°)\n" +
+                $"Window: T-{SimMathBridge.FormatDuration(tw.TimeToWindowSeconds)} | Eject {tw.EjectionDeltaVMs:F0} m/s | Cap {tw.CaptureDeltaVMs:F0} m/s";
+        }
+        else
+        {
+            _lastTransferWindow = null;
+            _transferWindowLabel.Text = "Transfer Window Planner: Orbit Aurelia to compute lunar windows";
+        }
+    }
+
+    public void UpdateMapImpactMarker(string vesselBodyId, LandingPrediction? prediction, double ut)
+    {
+        if (_impactMarker is null || prediction is not { WillImpact: true })
+        {
+            if (_impactMarker is not null) _impactMarker.Visible = false;
+            return;
+        }
+        var home = _system.Homeworld;
+        var (homeHelio, _) = home.GetHeliocentricStateAt(ut);
+        var vBody = _system.GetBody(vesselBodyId);
+        var (vbHelio, _) = vBody.GetHeliocentricStateAt(ut);
+        Vector3d impInertial = vBody.RotateToInertial(prediction.ImpactPositionBodyFixed, ut);
+        _impactMarker.Visible = true;
+        _impactMarker.Position = (((vbHelio - homeHelio) + impInertial) * MapScale).ToGodot();
     }
 
     private void BuildMapPlannerUi()
@@ -287,8 +324,8 @@ public partial class MapViewController : Node3D
 
         var panel = new PanelContainer
         {
-            Position = new Vector2(12, 530),
-            CustomMinimumSize = new Vector2(360, 350)
+            Position = new Vector2(12, 470),
+            CustomMinimumSize = new Vector2(375, 415)
         };
         var sb = new StyleBoxFlat
         {
@@ -314,7 +351,7 @@ public partial class MapViewController : Node3D
         vbox.AddThemeConstantOverride("separation", 6);
         panel.AddChild(vbox);
 
-        var hdr = new Label { Text = "3D MAP & MANEUVER NODE PLANNER" };
+        var hdr = new Label { Text = "3D MAP, TRANSFER PLANNER & ALARMS" };
         hdr.AddThemeFontSizeOverride("font_size", 14);
         vbox.AddChild(hdr);
 
@@ -336,6 +373,41 @@ public partial class MapViewController : Node3D
         _encounterLabel = new Label { Text = "Target: Selene", AutowrapMode = TextServer.AutowrapMode.Word };
         _encounterLabel.AddThemeFontSizeOverride("font_size", 12);
         vbox.AddChild(_encounterLabel);
+
+        _transferWindowLabel = new Label { Text = "Transfer Window: Computing...", AutowrapMode = TextServer.AutowrapMode.Word };
+        _transferWindowLabel.AddThemeFontSizeOverride("font_size", 11);
+        _transferWindowLabel.AddThemeColorOverride("font_color", new Color(0.65f, 0.94f, 0.78f));
+        vbox.AddChild(_transferWindowLabel);
+
+        // Kerbal Alarm Clock quick-set buttons
+        var alarmRow = new HBoxContainer();
+        alarmRow.AddChild(Btn("⏰ Alarm: Window", () =>
+        {
+            if (_lastTransferWindow is { TimeToWindowSeconds: > 35.0 } tw)
+            {
+                Autoload.GameSession.Instance.Alarms.AddAlarm(
+                    $"{tw.TargetBodyName} Transfer Window",
+                    SimCore.Career.AlarmType.TransferWindow,
+                    _lastUt + tw.TimeToWindowSeconds,
+                    leadMarginSeconds: 30.0);
+                Autoload.GameSession.Instance.SaveCareerToDisk();
+                _nodeTimeLabel.Text = $"⏰ Alarm set for {tw.TargetBodyName} Window!";
+            }
+        }));
+        alarmRow.AddChild(Btn("⏰ Alarm: Node", () =>
+        {
+            if (_currentNode is not null && _currentNode.BurnUt > _lastUt + 20.0)
+            {
+                Autoload.GameSession.Instance.Alarms.AddAlarm(
+                    $"Maneuver Burn ({_currentNode.TotalDeltaV:F0} m/s)",
+                    SimCore.Career.AlarmType.ManeuverNode,
+                    _currentNode.BurnUt,
+                    leadMarginSeconds: 25.0);
+                Autoload.GameSession.Instance.SaveCareerToDisk();
+                _nodeTimeLabel.Text = "⏰ Alarm set for Maneuver Node (T-25s)!";
+            }
+        }));
+        vbox.AddChild(alarmRow);
 
         vbox.AddChild(new HSeparator());
 

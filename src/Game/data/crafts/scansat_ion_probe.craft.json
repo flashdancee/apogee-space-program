@@ -1,0 +1,326 @@
+{
+  "Name": "SCANsat-Ion Explorer",
+  "RootPartId": "bee1e5b811",
+  "Parts": [
+    {
+      "InstanceId": "bee1e5b811",
+      "PartId": "probe_octo",
+      "ParentInstanceId": null,
+      "AttachmentMode": "Root",
+      "Position": [
+        0,
+        0,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "07cf5fc630",
+      "PartId": "antenna_comm16",
+      "ParentInstanceId": "bee1e5b811",
+      "AttachmentMode": "StackTop",
+      "Position": [
+        0,
+        0.635,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "e05113135b",
+      "PartId": "scan_radar_alt",
+      "ParentInstanceId": "bee1e5b811",
+      "AttachmentMode": "Radial",
+      "Position": [
+        0.837,
+        0,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "67059d0a4e",
+      "PartId": "scan_multispectral",
+      "ParentInstanceId": "bee1e5b811",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.786,
+        0,
+        9.625723841298197E-17
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "d350f7077a",
+      "PartId": "tank_xenon",
+      "ParentInstanceId": "bee1e5b811",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -0.635,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "cb9339abf2",
+      "PartId": "solar_gigantor",
+      "ParentInstanceId": "d350f7077a",
+      "AttachmentMode": "Radial",
+      "Position": [
+        5.648683361067167E-17,
+        -0.635,
+        0.9225
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865475,
+        -0,
+        0.7071067811865476
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 477554,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "ef590a8422",
+      "PartId": "solar_gigantor",
+      "ParentInstanceId": "d350f7077a",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -1.6946050083201498E-16,
+        -0.635,
+        -0.9225
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865476,
+        -0,
+        -0.7071067811865475
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 477554,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "3953759de5",
+      "PartId": "ion_dawn",
+      "ParentInstanceId": "d350f7077a",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -1.4,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "2b448c5926",
+      "PartId": "decoupler_stack_125",
+      "ParentInstanceId": "3953759de5",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -1.8599999999999999,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "866151e82d",
+      "PartId": "tank_fl800",
+      "ParentInstanceId": "2b448c5926",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -3.83,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "46861717c3",
+      "PartId": "tank_fl400",
+      "ParentInstanceId": "866151e82d",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -6.63,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "701009d52c",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "46861717c3",
+      "AttachmentMode": "Radial",
+      "Position": [
+        1.0925,
+        -7.03,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 261351,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "6b60420df6",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "46861717c3",
+      "AttachmentMode": "Radial",
+      "Position": [
+        6.689633140342417E-17,
+        -7.03,
+        1.0925
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865475,
+        -0,
+        0.7071067811865476
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 261351,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "0486328c3c",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "46861717c3",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -1.0925,
+        -7.03,
+        1.3379266280684834E-16
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 261351,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "8a0c0b4409",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "46861717c3",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -2.006889942102725E-16,
+        -7.03,
+        -1.0925
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865476,
+        -0,
+        -0.7071067811865475
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 261351,
+      "ScaleFactor": 1
+    },
+    {
+      "InstanceId": "0b34045c27",
+      "PartId": "engine_swivel",
+      "ParentInstanceId": "46861717c3",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -8.254999999999999,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 2,
+      "SymmetryGroupId": 0,
+      "ScaleFactor": 1
+    }
+  ]
+}

@@ -150,6 +150,8 @@ public sealed class PartDefinition
     public double SolarPowerPerSec { get; init; }
     public double ScienceBaseValue { get; init; }
     public string? ExperimentId { get; init; }
+    public string? ScannerType { get; init; }
+    public bool IsScienceLab { get; init; }
     public bool IsAntenna { get; init; }
     public bool IsLandingLeg { get; init; }
     public bool IsLandingGear { get; init; }
@@ -163,6 +165,9 @@ public sealed class PartDefinition
     public DockingPortSpec? DockingPort { get; init; }
     public WingSpec? Wing { get; init; }
     public AirIntakeSpec? AirIntake { get; init; }
+
+    [JsonIgnore]
+    public double ParachuteAreaM2 => Parachute?.FullyDeployedAreaM2 ?? 0.0;
 
     [JsonIgnore]
     public double CrossSectionAreaM2 => System.Math.PI * RadiusMeters * RadiusMeters;

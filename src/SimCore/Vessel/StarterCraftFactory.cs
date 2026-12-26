@@ -226,4 +226,32 @@ public static class StarterCraftFactory
 
         return g;
     }
+
+    /// <summary>
+    /// Near Future SCANsat Orbital Mapping &amp; Ion Probe:
+    /// Carries Radar Altimetry + Multispectral Biome scanners, Gigantor solar wings, Xenon + Hall-Effect Ion thruster,
+    /// and a chemical orbital insertion booster.
+    /// </summary>
+    public static VesselGraph CreateScanSatIonProbe(PartRegistry reg)
+    {
+        var g = new VesselGraph { Name = "SCANsat-Ion Explorer" };
+        var probe = new PartInstance(reg.Get("probe_octo")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        g.AddPart(probe);
+
+        g.AttachStackAbove(probe, reg.Get("antenna_comm16"), stageIndex: 0);
+        g.AttachRadialSymmetry(probe, reg.Get("scan_radar_alt"), symmetryCount: 1, verticalOffsetMeters: 0.0, baseAngleRad: 0.0, stageIndex: 0);
+        g.AttachRadialSymmetry(probe, reg.Get("scan_multispectral"), symmetryCount: 1, verticalOffsetMeters: 0.0, baseAngleRad: System.Math.PI, stageIndex: 0);
+
+        var xeTank = g.AttachStackBelow(probe, reg.Get("tank_xenon"), stageIndex: 0);
+        g.AttachRadialSymmetry(xeTank, reg.Get("solar_gigantor"), symmetryCount: 2, verticalOffsetMeters: 0.0, baseAngleRad: AstroConstants.HalfPi, stageIndex: 0);
+        var ion = g.AttachStackBelow(xeTank, reg.Get("ion_dawn"), stageIndex: 0);
+
+        var dec1 = g.AttachStackBelow(ion, reg.Get("decoupler_stack_125"), stageIndex: 1);
+        var st1 = g.AttachStackBelow(dec1, reg.Get("tank_fl800"), stageIndex: 2);
+        var st2 = g.AttachStackBelow(st1, reg.Get("tank_fl400"), stageIndex: 2);
+        g.AttachRadialSymmetry(st2, reg.Get("fin_stabilizer"), symmetryCount: 4, verticalOffsetMeters: -0.4, stageIndex: 2);
+        g.AttachStackBelow(st2, reg.Get("engine_swivel"), stageIndex: 2);
+
+        return g;
+    }
 }

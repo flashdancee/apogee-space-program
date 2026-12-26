@@ -9,6 +9,14 @@ public enum CrewRole
     Scientist
 }
 
+public sealed record AstronautRibbon(
+    string Id,
+    string Title,
+    string BadgeCode,
+    string ColorHex,
+    string BodyId,
+    double EarnedUt);
+
 public sealed class Astronaut
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
@@ -16,7 +24,11 @@ public sealed class Astronaut
     public CrewRole Role { get; init; }
     public int ExperienceLevel { get; set; } = 1;
     public int MissionsFlown { get; set; }
+    public double TotalFlightSeconds { get; set; }
+    public int EvaCount { get; set; }
+    public double MaxGLoadSurvived { get; set; }
     public bool IsOnEva { get; set; }
+    public List<AstronautRibbon> Ribbons { get; } = [];
 }
 
 public sealed record PlantedFlag(
@@ -30,7 +42,8 @@ public sealed record PlantedFlag(
     double PlantedUt);
 
 /// <summary>
-/// Manages the astronaut crew roster and persistent surface flags planted during EVA expeditions.
+/// Manages the astronaut crew roster, Final Frontier service ribbons &amp; Hall of Fame records,
+/// and persistent surface flags planted during EVA expeditions.
 /// </summary>
 public sealed class CrewRoster
 {
@@ -45,6 +58,17 @@ public sealed class CrewRoster
     public List<PlantedFlag> PlantedFlags { get; } = [];
 
     public Astronaut GetActiveCommander() => Crew.First(c => c.Role == CrewRole.Pilot);
+
+    public bool AwardRibbon(Astronaut astronaut, string id, string title, string badgeCode, string colorHex, string bodyId, double ut)
+    {
+        if (astronaut.Ribbons.Any(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        astronaut.Ribbons.Add(new AstronautRibbon(id, title, badgeCode, colorHex, bodyId, ut));
+        // Auto-promote experience level every 2 ribbons (up to Level 5)
+        astronaut.ExperienceLevel = System.Math.Clamp(1 + astronaut.Ribbons.Count / 2, astronaut.ExperienceLevel, 5);
+        return true;
+    }
 
     public PlantedFlag PlantFlag(
         string bodyId,
@@ -65,6 +89,8 @@ public sealed class CrewRoster
             AstronautName: astronaut.Name,
             PlantedUt: ut);
         PlantedFlags.Add(flag);
+
+        AwardRibbon(astronaut, $"flag_{bodyId}", $"{bodyName} Flag Planter", "FLG", "#52E588", bodyId, ut);
         return flag;
     }
 

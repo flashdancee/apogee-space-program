@@ -335,9 +335,29 @@ public partial class MissionControlController : Control
         Clear(_scienceArchiveBox);
         var entries = session.CareerScience.ArchiveEntries.OrderBy(e => e.BodyName).ThenBy(e => e.Situation.ToString()).ToList();
 
+        // SCANsat Orbital Cartography Coverage Summary
+        var scanHdr = new Label { Text = "SCANSAT ORBITAL CARTOGRAPHY COVERAGE" };
+        scanHdr.AddThemeFontSizeOverride("font_size", 14);
+        scanHdr.AddThemeColorOverride("font_color", new Color(0.55f, 0.90f, 1.0f));
+        _scienceArchiveBox.AddChild(scanHdr);
+
+        var scanRow = new HFlowContainer();
+        foreach (var body in session.SolarSystem.Bodies.Where(b => !b.IsStar))
+        {
+            double altPct = session.ScanSat.GetCoveragePercent(body.Id, SimCore.Science.ScanType.Altimetry);
+            double bioPct = session.ScanSat.GetCoveragePercent(body.Id, SimCore.Science.ScanType.Biome);
+            var scCard = CreateCard(new Color(0.08f, 0.14f, 0.22f, 0.92f));
+            var scLbl = new Label { Text = $"{body.Name}: Radar {altPct:F0}%  |  Biome {bioPct:F0}%" };
+            scLbl.AddThemeFontSizeOverride("font_size", 12);
+            scCard.AddChild(scLbl);
+            scanRow.AddChild(scCard);
+        }
+        _scienceArchiveBox.AddChild(scanRow);
+        _scienceArchiveBox.AddChild(new HSeparator());
+
         var summary = new Label
         {
-            Text = $"Total Archived Science: {session.CareerScience.TotalScience:F1} ⚛ across {entries.Count} Body × Biome × Situation records"
+            Text = $"ARCHIVED SCIENCE ({session.CareerScience.TotalScience:F1} ⚛ across {entries.Count} completed records)"
         };
         summary.AddThemeFontSizeOverride("font_size", 15);
         _scienceArchiveBox.AddChild(summary);
@@ -345,37 +365,119 @@ public partial class MissionControlController : Control
         if (entries.Count == 0)
         {
             _scienceArchiveBox.AddChild(new Label { Text = "No science archived yet. Run Crew Reports, Mystery Goo, or Thermometers in flight and Transmit or Recover your craft!" });
-            return;
+        }
+        else
+        {
+            foreach (var e in entries)
+            {
+                double pct = e.MaxPossibleScience > 0.0 ? (e.ScienceEarned / e.MaxPossibleScience) * 100.0 : 100.0;
+                var card = CreateCard(new Color(0.08f, 0.13f, 0.21f, 0.92f));
+                var lbl = new Label
+                {
+                    Text = $"{e.BodyName} ({e.Biome} • {e.Situation}) — {e.Title}   |   {e.ScienceEarned:F1} / {e.MaxPossibleScience:F1} ⚛ ({pct:F0}%)",
+                    AutowrapMode = TextServer.AutowrapMode.Word
+                };
+                lbl.AddThemeFontSizeOverride("font_size", 12);
+                card.AddChild(lbl);
+                _scienceArchiveBox.AddChild(card);
+            }
         }
 
-        foreach (var e in entries)
+        // [x] Science! Mod: Solar System Remaining Science Opportunities Checklist
+        _scienceArchiveBox.AddChild(new HSeparator());
+        var todoHdr = new Label { Text = "[x] SCIENCE! — TOP UNCOLLECTED EXPERIMENTS TO TARGET NEXT" };
+        todoHdr.AddThemeFontSizeOverride("font_size", 14);
+        todoHdr.AddThemeColorOverride("font_color", new Color(0.55f, 1.0f, 0.65f));
+        _scienceArchiveBox.AddChild(todoHdr);
+
+        int shown = 0;
+        var archivedKeys = new HashSet<string>(entries.Select(e => e.Key), StringComparer.OrdinalIgnoreCase);
+        foreach (var body in session.SolarSystem.Bodies.Where(b => !b.IsStar))
         {
-            double pct = e.MaxPossibleScience > 0.0 ? (e.ScienceEarned / e.MaxPossibleScience) * 100.0 : 100.0;
-            var card = CreateCard(new Color(0.08f, 0.13f, 0.21f, 0.92f));
-            var lbl = new Label
+            string defaultBiome = body.IsHomeworld ? "LaunchPad" : "Craters";
+            foreach (var exp in session.ScienceExperiments)
             {
-                Text = $"{e.BodyName} ({e.Biome} • {e.Situation}) — {e.Title}   |   {e.ScienceEarned:F1} / {e.MaxPossibleScience:F1} ⚛ ({pct:F0}%)",
-                AutowrapMode = TextServer.AutowrapMode.Word
-            };
-            lbl.AddThemeFontSizeOverride("font_size", 13);
-            card.AddChild(lbl);
-            _scienceArchiveBox.AddChild(card);
+                foreach (string sitStr in exp.Situations)
+                {
+                    if (!Enum.TryParse<SimCore.Science.FlightSituation>(sitStr, true, out var sit)) continue;
+                    if (!body.Atmosphere.HasAtmosphere && (sit == SimCore.Science.FlightSituation.FlyingLow || sit == SimCore.Science.FlightSituation.FlyingHigh))
+                        continue;
+                    if (!body.HasOcean && sit == SimCore.Science.FlightSituation.SurfaceSplashed)
+                        continue;
+
+                    string effBiome = exp.BiomeDependent ? defaultBiome : "Global";
+                    string key = $"{body.Id}:{sit}:{effBiome}:{exp.Id}";
+                    if (archivedKeys.Contains(key)) continue;
+
+                    double mult = SimCore.Science.ScienceLedger.GetBodySituationMultiplier(body, sit);
+                    double val = System.Math.Round(exp.BaseValue * mult, 1);
+                    var todoLbl = new Label { Text = $"  ☐ {body.Name} • {sit} ({effBiome}) — {exp.Title}  (+{val:F1} ⚛)" };
+                    todoLbl.AddThemeFontSizeOverride("font_size", 12);
+                    todoLbl.AddThemeColorOverride("font_color", new Color(0.78f, 0.86f, 0.94f));
+                    _scienceArchiveBox.AddChild(todoLbl);
+                    if (++shown >= 14) break;
+                }
+                if (shown >= 14) break;
+            }
+            if (shown >= 14) break;
         }
     }
 
     private void RefreshCrewTab(GameSession session)
     {
         Clear(_crewFlagsBox);
+
+        var hallHdr = new Label { Text = "ASTRONAUT HALL OF FAME — FINAL FRONTIER SERVICE RIBBONS" };
+        hallHdr.AddThemeFontSizeOverride("font_size", 15);
+        hallHdr.AddThemeColorOverride("font_color", new Color(1.0f, 0.88f, 0.48f));
+        _crewFlagsBox.AddChild(hallHdr);
+
         foreach (var astro in session.CrewRoster.Crew)
         {
-            var card = CreateCard(new Color(0.10f, 0.14f, 0.22f, 0.90f));
+            var card = CreateCard(new Color(0.09f, 0.13f, 0.21f, 0.92f));
+            var v = new VBoxContainer();
+            v.AddThemeConstantOverride("separation", 6);
+            card.AddChild(v);
+
             var lbl = new Label
             {
-                Text = $"{astro.Name}  •  {astro.Role}  |  Level {astro.ExperienceLevel}  |  Missions Flown: {astro.MissionsFlown}",
+                Text = $"{astro.Name}  •  {astro.Role}  |  Rank Lv.{astro.ExperienceLevel}  |  Missions: {astro.MissionsFlown}  |  Flight Time: {astro.TotalFlightSeconds / 60.0:F1}m  |  EVAs: {astro.EvaCount}  |  Max G: {astro.MaxGLoadSurvived:F1}G",
                 AutowrapMode = TextServer.AutowrapMode.Word
             };
             lbl.AddThemeFontSizeOverride("font_size", 13);
-            card.AddChild(lbl);
+            v.AddChild(lbl);
+
+            var ribbonFlow = new HFlowContainer();
+            ribbonFlow.AddThemeConstantOverride("h_separation", 6);
+            ribbonFlow.AddThemeConstantOverride("v_separation", 4);
+            if (astro.Ribbons.Count == 0)
+            {
+                var none = new Label { Text = "  No service ribbons yet — Fly missions, reach orbit, dock, or plant flags!" };
+                none.AddThemeFontSizeOverride("font_size", 11);
+                none.AddThemeColorOverride("font_color", new Color(0.60f, 0.66f, 0.75f));
+                ribbonFlow.AddChild(none);
+            }
+            else
+            {
+                foreach (var r in astro.Ribbons)
+                {
+                    var badge = new PanelContainer();
+                    var sb = new StyleBoxFlat
+                    {
+                        BgColor = Color.FromHtml(r.ColorHex) * 0.45f,
+                        BorderColor = Color.FromHtml(r.ColorHex),
+                        BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+                        CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4, CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4,
+                        ContentMarginLeft = 7, ContentMarginRight = 7, ContentMarginTop = 3, ContentMarginBottom = 3
+                    };
+                    badge.AddThemeStyleboxOverride("panel", sb);
+                    var bLbl = new Label { Text = $"[{r.BadgeCode}] {r.Title}" };
+                    bLbl.AddThemeFontSizeOverride("font_size", 11);
+                    badge.AddChild(bLbl);
+                    ribbonFlow.AddChild(badge);
+                }
+            }
+            v.AddChild(ribbonFlow);
             _crewFlagsBox.AddChild(card);
         }
 

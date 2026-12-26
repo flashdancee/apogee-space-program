@@ -10,11 +10,33 @@ An open, moddable, **64-bit spiritual successor to Kerbal Space Program** built 
 - **Authentic KSP Career Progression Foundation**:
   - **Space Center Hub (`SpaceCenter.tscn`)**: Manage **Funds**, **Science**, and **Reputation**, view contextual "Next Step" guidance, inspect active contracts, and upgrade **6 Space Center Facilities (Levels 1–3)**: Launch Pad (18 t → 140 t → Unlimited), VAB (30 → 255 → Unlimited parts), Mission Control (3 → 7 → Unlimited active contracts), R&D (≤ 100 Sci cap & Surface Sample lock → ≤ 500 → Unlimited), Tracking Station (L2 unlocks Maneuver Nodes), and Astronaut Complex (L2 unlocks Orbital EVA).
   - **Mission Control & World-Firsts**: Explicitly **Accept** (with upfront `AdvanceFunds`), **Decline**, or **Cancel** storyline contracts—starting with *"Launch our first vessel! (Reach 1,000 m)"* and *"Gather scientific data from Aurelia"*—plus Reputation-scaled procedural contracts and automatic **World-Firsts** altitude/speed/distance/orbital milestone rewards.
-  - **KSP Science & R&D Tech Tree**: 7 biome/situation-aware experiments (*Crew Report*, *EVA Report*, *Mystery Goo*, *2HOT Thermometer*, *PresMat Barometer*, *SC-1 Materials*, *Surface Sample*) with **Keep (100% on Recovery)** vs. **Transmit (partial % via Communotron-16 Antenna)**, diminishing archive returns, Craft Flight Recovery Science bonuses, distance-scaled part funds refunds (98% near Space Center → 50% far side), and an **11-node Tech Tree** spanning Tier 0 (*Start* with the **Flea-1** SRB starter rocket) to Tier 4 (*Heavy Rocketry*). Auto-saves persistently to `user://career_save.json` across Career, Science, and Sandbox modes.
+  - **KSP Science & R&D Tech Tree**: 7 biome/situation-aware experiments (*Crew Report*, *EVA Report*, *Mystery Goo*, *2HOT Thermometer*, *PresMat Barometer*, *SC-1 Materials*, *Surface Sample*) with **Keep (100% on Recovery)** vs. **Transmit (partial % via Communotron-16 Antenna)**, diminishing archive returns, Craft Flight Recovery Science bonuses, distance-scaled part funds refunds (98% near Space Center → 50% far side), and a **14-node Tech Tree** spanning Tier 0 (*Start* with the **Flea-1** SRB starter rocket) to Tier 6 (*Near Future Stations*). Auto-saves persistently to `user://career_save.json` across Career, Science, and Sandbox modes.
 - **Complete Orbital & Spaceplane Operations (Milestones 1 & 2)**:
-  - **VAB & Spaceplane Hangar (SPH)**: **32 moddable JSON parts**, 1x–8x radial symmetry, CoM/CoT/CoL overlays, live stage-by-stage Δv/TWR, Career facility/budget/tech-tree launch checks, and 6 starter crafts (*Flea-1*, *Hopper*, *Orbiter-1*, *Gemini Docking Shuttle*, *Selene Explorer III*, and *AeroDart Mk1 Jet*).
+  - **VAB & Spaceplane Hangar (SPH)**: **40 moddable JSON parts**, 1x–8x radial symmetry, CoM/CoT/CoL overlays, live stage-by-stage Δv/TWR, Career facility/budget/tech-tree launch checks, and 7 starter crafts (*Flea-1*, *Hopper*, *Orbiter-1*, *Gemini Docking Shuttle*, *Selene Explorer III*, *AeroDart Mk1 Jet*, and *SCANsat-Ion Explorer*).
   - **Flight Scene & Procedural Spaceflight Audio**: Floating origin, procedural planetary terrain + Aurelia Launchpad & 1,400 m Runway, lifting-wing airfoil & air-breathing jet physics, real-time procedural DSP audio (`AudioStreamGenerator`), 3D **NavBall** with orbital/maneuver/target rendezvous markers, PID **SAS**, 6-DOF **RCS** translation, live **Apogee Station Alpha** orbital docking & undocking, reentry heating & ablative heat shields, parachutes, and QuickSave/QuickLoad (`F5`/`F9`).
   - **3D Astronaut EVA & Map View**: Step out on EVA (`V`), hop across low-gravity moons or fly orbital MMU jetpacks, plant persistent 3D expedition flags (`F`), toggle 3D Map View (`M`) with patched conics & 6-axis Maneuver Nodes, and On-Rails Time Warp (`1x`–`100,000x`).
+
+## Built-In KSP Mod Suite
+
+Apogee ships the features of the most popular KSP mods natively, implemented clean-room in 64-bit SimCore (unit tested) and wired into the Godot UI:
+
+| Pack | Inspired by | What it does in Apogee |
+| :--- | :--- | :--- |
+| **Flight & Career QoL** | `[x] Science!` | Uncollected-experiment checklist in Mission Control + one-click **🧪 Run All** in flight, new-biome alerts |
+| | Trajectories | RK4 atmospheric-drag landing predictor with 3D impact crosshair, KSC distance & refund estimate |
+| | BetterBurnTime | Split-burn maneuver countdown and airless **Suicide Burn** timer |
+| | StageRecovery | Jettisoned boosters with enough parachutes (≤ 12 m/s) or probe + fuel (propulsive RTLS) are refunded |
+| | Docking Port Alignment Indicator | Apollo-style 2D docking crosshair MFD (`DPAI` toggle) |
+| **Automation & Planning** | MechJeb | Career-gated autopilot: Maneuver Executor & Circularize (*Flight Control*), Ascent Guidance & Suicide-Burn Landing (*Orbital Rendezvous*) |
+| | Transfer Window Planner | Hohmann phase angle, wait time, ejection & capture Δv to Selene/Mintaka in Map View |
+| | Kerbal Alarm Clock | Alarms for maneuver nodes and transfer windows that halt Time Warp automatically |
+| **Immersion & Exploration** | Chatterer | Procedural NASA Quindar tones, VHF radio chatter & probe pings (`📻` toggle) |
+| | Final Frontier | Astronaut service ribbons, flight hours, EVA counts & max-G records; ribbons promote crew rank |
+| | SCANsat | Altimetry & multispectral scanner parts, live 36×18 coverage heatmap, 25/50/75/100% Science milestones & mapping contracts |
+| | Strategia | 5 Administration strategies (Probes First, Reusable Boosters, Lunar Push, Public Outreach, Mass Production) |
+| **Hardware & Visuals** | Near Future | Ion (Xenon) & LV-N nuclear (LF-only) engines, Gigantor solar wings, MPL science lab, centrifuge habitat (Tier 5–6) |
+| | TweakScale / Subassemblies / RCS Build Aid | Rescale parts 0.625×–2.0× in the VAB, save/attach subassemblies, dry-CoM marker |
+| | EVE / PlanetShine / Firefly | Drifting cloud shells, albedo bounce light, hypersonic reentry plasma bow shock |
 
 ## Starter Solar System (1/10th Scale)
 

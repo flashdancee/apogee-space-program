@@ -26,19 +26,24 @@ public sealed record ExperimentHudStatus(
 public partial class FlightHud : CanvasLayer
 {
     public NavBall3D NavBall { get; private set; } = null!;
+    public DockingAlignmentMfd DpaiMfd { get; private set; } = null!;
+    public ScanSatMapWindow ScanSatWindow { get; private set; } = null!;
 
     // Callbacks wired by FlightController
     public event Action? OnToggleMap;
     public event Action? OnStagePressed;
     public event Action<SasMode>? OnSasModeSelected;
+    public event Action<AutopilotMode>? OnAutopilotModeSelected;
     public event Action? OnToggleRcs;
     public event Action? OnUndockPressed;
     public event Action? OnToggleEva;
     public event Action? OnPlantFlag;
     public event Action? OnToggleMute;
+    public event Action? OnToggleChatterer;
     public event Action<int>? OnWarpDelta;
     public event Action<string>? OnWarpToSpecial;
     public event Action<string, bool>? OnRunExperiment;
+    public event Action? OnRunAllScience;
     public event Action? OnQuickSave;
     public event Action? OnQuickLoad;
     public event Action? OnRecoverVessel;
@@ -56,10 +61,13 @@ public partial class FlightHud : CanvasLayer
     private Label _stageLabel = null!;
     private Label _resourcesLabel = null!;
     private Label _maneuverLabel = null!;
+    private Label _guidanceLabel = null!;
     private Label _rendezvousLabel = null!;
+    private Label _autopilotLabel = null!;
     private Label _careerStatusLabel = null!;
     private Label _contractsLabel = null!;
     private Label _scienceStatusLabel = null!;
+    private Button _runAllSciBtn = null!;
     private VBoxContainer _scienceList = null!;
     private readonly Dictionary<string, (Label Title, Button KeepBtn, Button TxBtn)> _scienceRows = new();
     private Label _bannerLabel = null!;
@@ -71,11 +79,15 @@ public partial class FlightHud : CanvasLayer
     private Button _evaBtn = null!;
     private Button _flagBtn = null!;
     private Button _muteBtn = null!;
+    private Button _chatterBtn = null!;
     private Button _recoverBtn = null!;
     private Button _mapBtn = null!;
+    private PanelContainer _dpaiPanel = null!;
+    private bool _dpaiManualToggle;
     private PanelContainer _recoveryModal = null!;
     private Label _recoveryBodyLabel = null!;
     private readonly Dictionary<SasMode, Button> _sasButtons = new();
+    private readonly Dictionary<AutopilotMode, Button> _mjButtons = new();
 
     private double _bannerTimer;
 
@@ -85,6 +97,7 @@ public partial class FlightHud : CanvasLayer
         BuildLeftStagingPanel();
         BuildRightTelemetryPanel();
         BuildBottomNavBallPanel();
+        BuildFloatingMfdWidgets();
         BuildBannerAndRecoveryModal();
     }
 
@@ -163,21 +176,25 @@ public partial class FlightHud : CanvasLayer
         warpRow.AddChild(SmallBtn("→Node", () => OnWarpToSpecial?.Invoke("Node")));
         _muteBtn = SmallBtn("🔊", () => OnToggleMute?.Invoke());
         warpRow.AddChild(_muteBtn);
+        _chatterBtn = SmallBtn("📻", () => OnToggleChatterer?.Invoke());
+        warpRow.AddChild(_chatterBtn);
+        warpRow.AddChild(SmallBtn("SCAN", () => ScanSatWindow.Visible = !ScanSatWindow.Visible));
+        warpRow.AddChild(SmallBtn("DPAI", () => _dpaiManualToggle = !_dpaiManualToggle));
         warpBox.AddChild(warpRow);
         row.AddChild(warpBox);
     }
 
     private void BuildLeftStagingPanel()
     {
-        var panel = CreateGlassPanel(new Vector2(12, 96), new Vector2(262, 520));
+        var panel = CreateGlassPanel(new Vector2(12, 96), new Vector2(276, 650));
         AddChild(panel);
 
         var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 6);
+        vbox.AddThemeConstantOverride("separation", 5);
         panel.AddChild(vbox);
 
-        var hdr = new Label { Text = "STAGING, RCS & EVA" };
-        hdr.AddThemeFontSizeOverride("font_size", 14);
+        var hdr = new Label { Text = "STAGING, RCS, EVA & MECHJEB" };
+        hdr.AddThemeFontSizeOverride("font_size", 13);
         vbox.AddChild(hdr);
 
         _stageLabel = new Label { Text = "Next Stage: --", AutowrapMode = TextServer.AutowrapMode.Word };
@@ -186,7 +203,7 @@ public partial class FlightHud : CanvasLayer
         vbox.AddChild(_stageLabel);
 
         var stageBtn = SmallBtn("STAGE NEXT (SPACE)", () => OnStagePressed?.Invoke());
-        stageBtn.CustomMinimumSize = new Vector2(0, 30);
+        stageBtn.CustomMinimumSize = new Vector2(0, 28);
         vbox.AddChild(stageBtn);
 
         var actRow = new HBoxContainer();
@@ -207,6 +224,39 @@ public partial class FlightHud : CanvasLayer
         _undockBtn.Modulate = new Color(1.0f, 0.65f, 0.35f);
         _undockBtn.Visible = false;
         vbox.AddChild(_undockBtn);
+
+        vbox.AddChild(new HSeparator());
+
+        // Career-gated MechJeb Flight Computer controls
+        var mjHdr = new Label { Text = "FLIGHT COMPUTER (MECHJEB)" };
+        mjHdr.AddThemeFontSizeOverride("font_size", 11);
+        mjHdr.AddThemeColorOverride("font_color", new Color(0.55f, 0.88f, 1.0f));
+        vbox.AddChild(mjHdr);
+
+        var mjRow = new HFlowContainer();
+        mjRow.AddThemeConstantOverride("h_separation", 4);
+        mjRow.AddThemeConstantOverride("v_separation", 4);
+        (AutopilotMode Mode, string Label)[] mjModes =
+        [
+            (AutopilotMode.Off, "OFF"),
+            (AutopilotMode.AscentGuidance, "Ascent 85k"),
+            (AutopilotMode.ExecuteManeuverNode, "Exec Node"),
+            (AutopilotMode.CircularizeAtAp, "Circ Ap"),
+            (AutopilotMode.SuicideBurnLanding, "Auto-Land")
+        ];
+        foreach (var (m, text) in mjModes)
+        {
+            AutopilotMode captured = m;
+            var btn = SmallBtn(text, () => OnAutopilotModeSelected?.Invoke(captured));
+            _mjButtons[m] = btn;
+            mjRow.AddChild(btn);
+        }
+        vbox.AddChild(mjRow);
+
+        _autopilotLabel = new Label { Text = "Flight Computer: Standby", AutowrapMode = TextServer.AutowrapMode.Word };
+        _autopilotLabel.AddThemeFontSizeOverride("font_size", 11);
+        _autopilotLabel.AddThemeColorOverride("font_color", new Color(0.86f, 0.92f, 1.0f));
+        vbox.AddChild(_autopilotLabel);
 
         vbox.AddChild(new HSeparator());
 
@@ -233,20 +283,20 @@ public partial class FlightHud : CanvasLayer
 
     private void BuildRightTelemetryPanel()
     {
-        var panel = CreateGlassPanel(new Vector2(1268, 96), new Vector2(320, 690));
+        var panel = CreateGlassPanel(new Vector2(1260, 96), new Vector2(328, 725));
         panel.SetAnchorsPreset(Control.LayoutPreset.TopRight);
-        panel.OffsetLeft = -332;
+        panel.OffsetLeft = -340;
         panel.OffsetRight = -12;
         panel.OffsetTop = 96;
-        panel.OffsetBottom = 786;
+        panel.OffsetBottom = 821;
         AddChild(panel);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 5);
         panel.AddChild(vbox);
 
-        var hdr = new Label { Text = "ORBITAL & RENDEZVOUS" };
-        hdr.AddThemeFontSizeOverride("font_size", 14);
+        var hdr = new Label { Text = "ORBITAL, TRAJECTORIES & SCIENCE" };
+        hdr.AddThemeFontSizeOverride("font_size", 13);
         vbox.AddChild(hdr);
 
         _orbitLabel = new Label { Text = "SoI: Aurelia", AutowrapMode = TextServer.AutowrapMode.Word };
@@ -259,6 +309,11 @@ public partial class FlightHud : CanvasLayer
         _maneuverLabel.AddThemeColorOverride("font_color", new Color(0.48f, 0.72f, 1.0f));
         vbox.AddChild(_maneuverLabel);
 
+        _guidanceLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.Word };
+        _guidanceLabel.AddThemeFontSizeOverride("font_size", 11);
+        _guidanceLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.78f, 0.36f));
+        vbox.AddChild(_guidanceLabel);
+
         _rendezvousLabel = new Label { Text = "Target: Apogee Station Alpha", AutowrapMode = TextServer.AutowrapMode.Word };
         _rendezvousLabel.AddThemeFontSizeOverride("font_size", 11);
         _rendezvousLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.56f, 0.82f));
@@ -267,20 +322,24 @@ public partial class FlightHud : CanvasLayer
         vbox.AddChild(new HSeparator());
 
         _mapBtn = SmallBtn("Toggle 3D Map View (M)", () => OnToggleMap?.Invoke());
-        _mapBtn.CustomMinimumSize = new Vector2(0, 28);
+        _mapBtn.CustomMinimumSize = new Vector2(0, 26);
         vbox.AddChild(_mapBtn);
 
-        var sciHdr = new Label { Text = "SCIENCE (KEEP 100% vs. TRANSMIT)" };
-        sciHdr.AddThemeFontSizeOverride("font_size", 12);
+        var sciHdrRow = new HBoxContainer();
+        var sciHdr = new Label { Text = "[x] SCIENCE! (KEEP / TX)", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        sciHdr.AddThemeFontSizeOverride("font_size", 11);
         sciHdr.AddThemeColorOverride("font_color", new Color(0.55f, 0.88f, 1.0f));
-        vbox.AddChild(sciHdr);
+        sciHdrRow.AddChild(sciHdr);
+        _runAllSciBtn = SmallBtn("🧪 Run All", () => OnRunAllScience?.Invoke());
+        sciHdrRow.AddChild(_runAllSciBtn);
+        vbox.AddChild(sciHdrRow);
 
         _scienceStatusLabel = new Label { Text = "Biome: LaunchPad • SurfaceLanded", AutowrapMode = TextServer.AutowrapMode.Word };
         _scienceStatusLabel.AddThemeFontSizeOverride("font_size", 11);
         _scienceStatusLabel.AddThemeColorOverride("font_color", new Color(0.82f, 0.92f, 0.98f));
         vbox.AddChild(_scienceStatusLabel);
 
-        var sciScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 175) };
+        var sciScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 165) };
         _scienceList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         _scienceList.AddThemeConstantOverride("separation", 4);
         sciScroll.AddChild(_scienceList);
@@ -366,6 +425,70 @@ public partial class FlightHud : CanvasLayer
         row.AddChild(sasBox);
     }
 
+    private void BuildFloatingMfdWidgets()
+    {
+        // Docking Port Alignment Indicator (DPAI) floating MFD
+        _dpaiPanel = CreateGlassPanel(new Vector2(302, 580), new Vector2(204, 224));
+        _dpaiPanel.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
+        _dpaiPanel.OffsetLeft = 302;
+        _dpaiPanel.OffsetRight = 506;
+        _dpaiPanel.OffsetTop = -236;
+        _dpaiPanel.OffsetBottom = -12;
+        _dpaiPanel.Visible = false;
+        AddChild(_dpaiPanel);
+
+        var dv = new VBoxContainer();
+        dv.AddThemeConstantOverride("separation", 4);
+        _dpaiPanel.AddChild(dv);
+        var dHdr = new Label { Text = "DOCKING ALIGNMENT (DPAI)", HorizontalAlignment = HorizontalAlignment.Center };
+        dHdr.AddThemeFontSizeOverride("font_size", 11);
+        dHdr.AddThemeColorOverride("font_color", new Color(0.45f, 1.0f, 0.65f));
+        dv.AddChild(dHdr);
+        DpaiMfd = new DockingAlignmentMfd();
+        dv.AddChild(DpaiMfd);
+
+        // SCANsat Orbital Cartography Map Window
+        ScanSatWindow = new ScanSatMapWindow
+        {
+            Position = new Vector2(302, 100),
+            Visible = false
+        };
+        AddChild(ScanSatWindow);
+    }
+
+    public void UpdateModGuidance(
+        AutopilotMode autopilotMode,
+        string autopilotStatus,
+        BurnGuidanceTelemetry burnGuidance,
+        LandingPrediction? landingPrediction,
+        bool chattererEnabled,
+        RendezvousTelemetry? rendezvous,
+        SimCore.Math.Quaterniond vesselOrientation,
+        int activeAlarmCount)
+    {
+        _chatterBtn.Modulate = chattererEnabled ? new Color(0.55f, 0.96f, 0.68f) : new Color(0.55f, 0.55f, 0.55f);
+        _autopilotLabel.Text = autopilotStatus + (activeAlarmCount > 0 ? $" | ⏰ {activeAlarmCount} Alarm(s)" : "");
+
+        foreach (var (m, btn) in _mjButtons)
+            btn.Modulate = m == autopilotMode ? new Color(0.45f, 0.96f, 1.0f) : Colors.White;
+
+        var lines = new List<string>();
+        if (burnGuidance.HasManeuverGuidance)
+            lines.Add($"BURN START: T-{SimMathBridge.FormatDuration(System.Math.Max(0.0, burnGuidance.StartBurnInSeconds))} (Dur {burnGuidance.ManeuverBurnDurationSeconds:F0}s)");
+        if (burnGuidance.HasSuicideBurnGuidance)
+            lines.Add($"SUICIDE BURN: T-{burnGuidance.SuicideBurnStartInSeconds:F1}s | Impact {burnGuidance.TimeToImpactSeconds:F1}s ({burnGuidance.SuicideBurnDeltaV:F0} m/s)");
+        if (landingPrediction is { WillImpact: true } lp)
+            lines.Add($"TRAJECTORIES: Impact {SimMathBridge.FormatDistance(lp.DistanceFromSpaceCenterMeters)} from KSC (~{lp.EstimatedRecoveryRefundFraction * 100.0:F0}% refund, {lp.PeakDecelerationG:F1}G)");
+
+        _guidanceLabel.Text = string.Join("\n", lines);
+        _guidanceLabel.Visible = lines.Count > 0;
+
+        bool autoShowDpai = rendezvous is { HasTarget: true, DistanceMeters: < 2500.0 };
+        _dpaiPanel.Visible = autoShowDpai || _dpaiManualToggle;
+        if (_dpaiPanel.Visible)
+            DpaiMfd.UpdateAlignment(rendezvous, vesselOrientation);
+    }
+
     private void BuildBannerAndRecoveryModal()
     {
         _bannerLabel = new Label
@@ -429,6 +552,12 @@ public partial class FlightHud : CanvasLayer
         IReadOnlyList<ExperimentHudStatus> experiments)
     {
         string antTxt = hasAntenna ? "Antenna OK" : "No Antenna";
+        int readyCount = experiments.Count(e => e.CanKeep);
+        double readyPts = experiments.Where(e => e.CanKeep).Sum(e => e.KeepPoints);
+        _runAllSciBtn.Disabled = readyCount == 0;
+        _runAllSciBtn.Text = readyCount > 0 ? $"🧪 Run All ({readyCount}: +{readyPts:F1})" : "All Done";
+        _runAllSciBtn.Modulate = readyCount > 0 ? new Color(0.48f, 1.0f, 0.58f) : Colors.White;
+
         _scienceStatusLabel.Text =
             $"{bodyName} • {biome} ({situation})\n" +
             $"On-Board: {storedCount} (+{storedPoints:F1} Sci) • {antTxt}";

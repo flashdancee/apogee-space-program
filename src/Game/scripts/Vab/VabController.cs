@@ -54,6 +54,8 @@ public partial class VabController : Node3D
     private Button _launchBtn = null!;
     private OptionButton _attachModeOption = null!;
     private OptionButton _symmetryOption = null!;
+    private OptionButton _subassemblyOption = null!;
+    private List<(string Name, string FullPath)> _subassemblyPaths = [];
     private SpinBox _stageSpin = null!;
     private SpinBox _radialYSpin = null!;
 
@@ -216,6 +218,7 @@ public partial class VabController : Node3D
         AddBtn(topRow, "Docking", () => LoadPreset("docking"));
         AddBtn(topRow, "Lander", () => LoadPreset("lander"));
         AddBtn(topRow, "AeroJet", () => LoadPreset("jet"));
+        AddBtn(topRow, "IonScan", () => LoadPreset("scansat"));
         AddBtn(topRow, "Undo", PerformUndo);
         AddBtn(topRow, "Save", SaveCurrentCraft);
 
@@ -343,13 +346,32 @@ public partial class VabController : Node3D
         AddBtn(selRow, "Delete Subtree", DeleteSelectedPart);
         rightVBox.AddChild(selRow);
 
+        // TweakScale mod: rescale selected part (diameter, mass, fuel, thrust, cost)
+        var scaleRow = new HBoxContainer();
+        var scaleLbl = new Label { Text = "TweakScale:" };
+        scaleLbl.AddThemeFontSizeOverride("font_size", 11);
+        scaleRow.AddChild(scaleLbl);
+        AddBtn(scaleRow, "0.625x", () => SetSelectedPartScale(0.625));
+        AddBtn(scaleRow, "1.0x", () => SetSelectedPartScale(1.0));
+        AddBtn(scaleRow, "1.5x", () => SetSelectedPartScale(1.5));
+        AddBtn(scaleRow, "2.0x", () => SetSelectedPartScale(2.0));
+        rightVBox.AddChild(scaleRow);
+
+        // VAB Subassemblies: save reusable boosters & bolt them below any selected part
+        var subRow = new HBoxContainer();
+        AddBtn(subRow, "Save Sub", SaveSelectedSubassembly);
+        _subassemblyOption = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        subRow.AddChild(_subassemblyOption);
+        AddBtn(subRow, "+Attach", AttachSelectedSubassembly);
+        rightVBox.AddChild(subRow);
+
         rightVBox.AddChild(new HSeparator());
 
         var stageHdr = new Label { Text = "STAGES (High → Low Firing Order)" };
         stageHdr.AddThemeFontSizeOverride("font_size", 13);
         rightVBox.AddChild(stageHdr);
 
-        var stageScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 230) };
+        var stageScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 175) };
         _stageList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         stageScroll.AddChild(_stageList);
         rightVBox.AddChild(stageScroll);
@@ -370,6 +392,7 @@ public partial class VabController : Node3D
         _statusLabel.AddThemeColorOverride("font_color", new Color(0.72f, 0.78f, 0.86f));
         rightVBox.AddChild(_statusLabel);
 
+        RefreshSubassemblyDropdown();
         RefreshPartPalette();
     }
 
@@ -514,6 +537,7 @@ public partial class VabController : Node3D
             "lander" => StarterCraftFactory.CreateLunarLander(reg),
             "docking" => StarterCraftFactory.CreateOrbitalShuttle(reg),
             "jet" => StarterCraftFactory.CreateAeroDartJet(reg),
+            "scansat" => StarterCraftFactory.CreateScanSatIonProbe(reg),
             _ => StarterCraftFactory.CreateOrbiter1(reg)
         };
         GameSession.Instance.LaunchFromRunway = preset == "jet";
@@ -521,6 +545,70 @@ public partial class VabController : Node3D
         _craftNameEdit.Text = _craft.Name;
         _statusLabel.Text = $"Loaded preset '{_craft.Name}'.";
         RebuildVesselVisualsAndStats();
+    }
+
+    private void SetSelectedPartScale(double scale)
+    {
+        if (_selectedPartId is null || !_craft.TryGetPart(_selectedPartId, out var part))
+            return;
+
+        PushUndo();
+        part.SetScaleFactor(scale);
+        if (part.SymmetryGroupId != 0)
+        {
+            foreach (var sym in _craft.Parts.Where(p => p.SymmetryGroupId == part.SymmetryGroupId))
+                sym.SetScaleFactor(scale);
+        }
+        _statusLabel.Text = $"TweakScale: Rescaled {part.Definition.Name} to {scale:0.###}x.";
+        RebuildVesselVisualsAndStats();
+    }
+
+    private void SaveSelectedSubassembly()
+    {
+        if (_selectedPartId is null) return;
+        string name = $"{_craft.Name}_Sub";
+        var sub = _craft.ExtractSubtreeAsBlueprint(_selectedPartId, name);
+        if (sub is null) return;
+
+        string path = GameSession.Instance.SaveSubassemblyToDisk(sub);
+        RefreshSubassemblyDropdown();
+        _statusLabel.Text = $"Saved Subassembly ({sub.PartCount} parts) → {Path.GetFileName(path)}";
+    }
+
+    private void AttachSelectedSubassembly()
+    {
+        if (_subassemblyPaths.Count == 0 || _subassemblyOption.Selected < 0 || _subassemblyOption.Selected >= _subassemblyPaths.Count)
+        {
+            _statusLabel.Text = "No saved subassembly selected (click 'Save Sub' on any booster first).";
+            return;
+        }
+        if (_selectedPartId is null || !_craft.TryGetPart(_selectedPartId, out var parent))
+            parent = _craft.RootPart!;
+        if (parent is null) return;
+
+        PushUndo();
+        var (subName, path) = _subassemblyPaths[_subassemblyOption.Selected];
+        var sub = GameSession.Instance.LoadCraftFromDisk(path);
+        var attached = _craft.AttachSubassemblyBelow(parent, sub);
+        if (attached is not null)
+        {
+            _selectedPartId = attached.InstanceId;
+            _statusLabel.Text = $"Attached Subassembly '{subName}' ({sub.PartCount} parts) below {parent.Definition.Name}.";
+            RebuildVesselVisualsAndStats();
+        }
+    }
+
+    private void RefreshSubassemblyDropdown()
+    {
+        _subassemblyOption.Clear();
+        _subassemblyPaths = GameSession.Instance.ListSubassemblies();
+        if (_subassemblyPaths.Count == 0)
+        {
+            _subassemblyOption.AddItem("(No Subassemblies)");
+            return;
+        }
+        foreach (var (name, _) in _subassemblyPaths)
+            _subassemblyOption.AddItem(name);
     }
 
     private void AttemptLaunch()
@@ -594,8 +682,9 @@ public partial class VabController : Node3D
             _visuals[part.InstanceId] = handles;
         }
 
-        // Overlay markers: CoM (Yellow), CoT (Magenta), CoL (Cyan)
+        // Overlay markers: Wet CoM (Yellow), Dry CoM (Red — RCS Build Aid!), CoT (Magenta), CoL (Cyan)
         AddMarkerSphere(massProps.CenterOfMassLocal.ToGodot(), 0.42f, new Color(1.0f, 0.85f, 0.12f));
+        AddMarkerSphere(massProps.DryCenterOfMassLocal.ToGodot(), 0.30f, new Color(1.0f, 0.22f, 0.22f));
         AddMarkerSphere(massProps.CenterOfThrustLocal.ToGodot(), 0.34f, new Color(0.95f, 0.25f, 0.85f));
         AddMarkerSphere(massProps.CenterOfLiftLocal.ToGodot(), 0.32f, new Color(0.18f, 0.85f, 1.0f));
         _markersRoot.Visible = _showMarkers;
@@ -608,12 +697,14 @@ public partial class VabController : Node3D
         var dv = DeltaVCalculator.Compute(_craft);
         double firstTwr = dv.Stages.FirstOrDefault(s => s.ActiveEngineCount > 0)?.TwrSeaLevel ?? 0.0;
         double heightM = massProps.HighestPointLocalY - massProps.LowestPointLocalY;
+        double comShiftM = Vector3d.Distance(massProps.CenterOfMassLocal, massProps.DryCenterOfMassLocal);
         string stability = massProps.CenterOfLiftLocal.Y <= massProps.CenterOfMassLocal.Y
-            ? "Stable (CoL ≤ CoM)"
-            : "WARN: CoL ahead of CoM";
+            ? $"Stable (CoL ≤ CoM • Dry Shift {comShiftM:F2}m)"
+            : $"WARN: CoL > CoM • Dry Shift {comShiftM:F2}m";
+        double effectiveCost = session.GetEffectiveCraftCost(_craft);
         string budget = session.Mode == GameMode.Career
-            ? $"Cost: ${_craft.TotalCostFunds:N0} / Funds: ${session.Funds:N0}"
-            : $"Cost: ${_craft.TotalCostFunds:N0} ({session.Mode})";
+            ? $"Cost: ${effectiveCost:N0} / Funds: ${session.Funds:N0}"
+            : $"Cost: ${effectiveCost:N0} ({session.Mode})";
 
         _summaryLabel.Text =
             $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  H: {heightM:F1}m\n" +

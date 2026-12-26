@@ -159,7 +159,7 @@ public partial class SpaceCenterController : Control
             _nextStepBanner.Text = $"▶ ACTIVE OBJECTIVE: \"{topContract.Title}\" — Head to the VAB to assemble your rocket and launch to Aurelia Pad!";
         }
         else
-            _nextStepBanner.Text = "▶ SANDBOX READY: All 32 parts and Level-3 facilities are unlocked. Open VAB/SPH to design and launch anywhere in the Solis System!";
+            _nextStepBanner.Text = "▶ SANDBOX READY: All 40 parts (incl. Near Future Ion/Nuclear & SCANsat) and Level-3 facilities are unlocked. Open VAB/SPH to build!";
 
         // Populate active contracts box
         foreach (Node c in _activeContractsBox.GetChildren()) c.QueueFree();
@@ -217,6 +217,49 @@ public partial class SpaceCenterController : Control
             else
                 _nextStepBanner.Text = $"⚠ {err}";
         });
+
+        // Strategia Mod: Space Program Administration Strategies
+        _activeContractsBox.AddChild(new HSeparator());
+        string activeStratName = session.Strategies.ActiveStrategy?.Title ?? "None Selected";
+        var stratHdr = new Label { Text = $"ADMINISTRATION STRATEGY (Active: {activeStratName})" };
+        stratHdr.AddThemeFontSizeOverride("font_size", 13);
+        stratHdr.AddThemeColorOverride("font_color", new Color(1.0f, 0.85f, 0.45f));
+        _activeContractsBox.AddChild(stratHdr);
+
+        foreach (var strat in session.Strategies.AllStrategies)
+        {
+            bool isActive = string.Equals(session.Strategies.ActiveStrategyId, strat.Id, StringComparison.OrdinalIgnoreCase);
+            var sCard = CreateCard(isActive ? new Color(0.14f, 0.26f, 0.18f, 0.94f) : new Color(0.08f, 0.11f, 0.17f, 0.88f));
+            var sv = new VBoxContainer();
+            sCard.AddChild(sv);
+
+            var sLbl = new Label
+            {
+                Text = $"{(isActive ? "✓ " : "")}{strat.Title}\n{strat.Description}",
+                AutowrapMode = TextServer.AutowrapMode.Word
+            };
+            sLbl.AddThemeFontSizeOverride("font_size", 11);
+            sv.AddChild(sLbl);
+
+            if (!isActive)
+            {
+                string capturedId = strat.Id;
+                bool canAfford = session.Mode != GameMode.Career || session.Funds >= strat.ActivationCostFunds;
+                var adoptBtn = new Button
+                {
+                    Text = session.Mode == GameMode.Career ? $"Adopt Strategy (${strat.ActivationCostFunds:N0})" : "Adopt Strategy (Free)",
+                    Disabled = !canAfford
+                };
+                adoptBtn.AddThemeFontSizeOverride("font_size", 11);
+                adoptBtn.Pressed += () =>
+                {
+                    if (session.TryActivateStrategy(capturedId))
+                        RefreshHub();
+                };
+                sv.AddChild(adoptBtn);
+            }
+            _activeContractsBox.AddChild(sCard);
+        }
 
         // Populate Upgradeable Facilities Grid
         foreach (Node c in _facilitiesGrid.GetChildren()) c.QueueFree();
