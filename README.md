@@ -49,7 +49,15 @@ Apogee ships the features of the most popular KSP mods natively, implemented cle
 
 ## Quick Start
 
-### Prerequisites
+### One-Click Play (Linux)
+Double-click **`play.sh`** (or run `./play.sh` in the project folder). On first run it automatically detects or downloads **.NET 10** and **Godot 4.8 (.NET)** into `.tools/`, builds the C# assemblies, imports assets, and launches the game. Subsequent launches start immediately.
+```bash
+./play.sh            # Play!
+./play.sh --opengl3  # Use OpenGL3 compatibility renderer (older GPUs / VMs)
+./play.sh --test     # Run full xUnit + Godot headless smoke tests
+```
+
+### Manual / Editor Prerequisites
 - [.NET 10 SDK](https://dotnet.microsoft.com/) (10.0+, required by Godot 4.8)
 - [Godot Engine 4.8 (.NET / C# edition)](https://godotengine.org/download/)
 
@@ -58,7 +66,7 @@ Apogee ships the features of the most popular KSP mods natively, implemented cle
 dotnet test SpaceProgram.sln --configuration Release
 ```
 
-### Run the Game
+### Run in the Godot Editor
 1. Open **Godot 4.8 (.NET)** and import `src/Game/project.godot`.
 2. Press **F5** (Build & Run) to launch into the Main Menu, Mission Control / R&D, VAB/SPH, or starter crafts.
 

@@ -26,6 +26,10 @@ exports/
 *.exe
 *.app
 
+# Local launcher tools & logs
+.tools/
+play.log
+
 # OS files
 .DS_Store
 Thumbs.db
