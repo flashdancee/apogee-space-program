@@ -28,7 +28,8 @@ public static class AeroThermalModel
         double altitudeAglMeters,
         Vector3d vesselVelocityAirRelWorld,
         Quaterniond vesselOrientationWorld,
-        double dt)
+        double dt,
+        Vector3d controlSurfaceInputLocal = default)
     {
         double rho = atmosphere.GetDensityKgPerM3(altitudeAslMeters);
         double pressureAtm = atmosphere.GetPressureAtm(altitudeAslMeters);
@@ -61,8 +62,10 @@ public static class AeroThermalModel
         Vector3d airDirWorld = vesselVelocityAirRelWorld / speed;
         Vector3d dragDirWorld = -airDirWorld;
 
-        // Rocket nose axis in world space (+Y in vessel local space)
+        // Rocket/spaceplane nose axis in world space (+Y in vessel local space)
         Vector3d rocketUpWorld = vesselOrientationWorld.Rotate(Vector3d.UnitY).Normalized;
+        // Spaceplane dorsal normal (+Z in vessel local space when lying horizontal in SPH, or wing surface normal)
+        Vector3d dorsalWorld = vesselOrientationWorld.Rotate(Vector3d.UnitZ).Normalized;
         // Dot(rocketUp, -airDir): +1 when flying butt-first (retrograde reentry!), -1 when flying nose-first
         double retrogradeAlignment = Vector3d.Dot(rocketUpWorld, dragDirWorld);
 
@@ -139,6 +142,39 @@ public static class AeroThermalModel
                 {
                     double liftMag = 0.5 * rho * speed * lateralSpeed * def.LiftAreaM2 * 2.4;
                     partForce += (-lateralAir / lateralSpeed) * liftMag;
+                }
+            }
+
+            // 3b. Lifting Wing Airfoil (C_L(alpha) + stall curve + induced drag + elevon torque)
+            if (def.Wing is { } wing)
+            {
+                // Wing lift normal lies along spacecraft dorsal axis (+Z local); slight +2 deg incidence for easy runway takeoff
+                Vector3d wingNormal = dorsalWorld;
+                double sinAlpha = System.Math.Clamp(-Vector3d.Dot(airDirWorld, wingNormal) + 0.035, -1.0, 1.0);
+                double alpha = System.Math.Asin(sinAlpha);
+                double stallRad = wing.StallAngleDeg * AstroConstants.DegToRad;
+
+                double cl = System.Math.Abs(alpha) <= stallRad
+                    ? wing.LiftSlope * alpha
+                    : System.Math.Sign(alpha) * (wing.LiftSlope * stallRad * 0.65) * System.Math.Cos((System.Math.Abs(alpha) - stallRad) * 1.4);
+                cl = System.Math.Clamp(cl, -1.8, 1.8);
+
+                // Lift acts perpendicular to airflow in the plane of (airDir, wingNormal)
+                Vector3d liftDir = Vector3d.ProjectOnPlane(wingNormal, airDirWorld).Normalized;
+                if (liftDir.LengthSquared > 0.25)
+                {
+                    double liftN = dynamicPressure * wing.WingAreaM2 * cl;
+                    double inducedCd = (cl * cl) / (System.Math.PI * System.Math.Max(1.0, wing.AspectRatio));
+                    double inducedDragN = dynamicPressure * wing.WingAreaM2 * inducedCd;
+                    partForce += liftDir * liftN + dragDirWorld * inducedDragN;
+                }
+
+                // Aerodynamic control surface (elevon) authority scaled by dynamic pressure
+                if (wing.IsControlSurface && wing.ControlTorqueNm > 0.0 && controlSurfaceInputLocal.LengthSquared > 1e-4)
+                {
+                    double qScale = System.Math.Clamp(dynamicPressure / 12_000.0, 0.0, 2.5);
+                    Vector3d aeroCtrlLocal = controlSurfaceInputLocal * (wing.ControlTorqueNm * qScale);
+                    netTorque += vesselOrientationWorld.Rotate(aeroCtrlLocal);
                 }
             }
 

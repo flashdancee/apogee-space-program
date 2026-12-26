@@ -1,0 +1,234 @@
+{
+  "Name": "AeroDart Mk1 Jet",
+  "RootPartId": "c19092fc8c",
+  "Parts": [
+    {
+      "InstanceId": "c19092fc8c",
+      "PartId": "pod_mk1",
+      "ParentInstanceId": null,
+      "AttachmentMode": "Root",
+      "Position": [
+        0,
+        0,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "c84f9b7fa9",
+      "PartId": "nosecone_aero",
+      "ParentInstanceId": "c19092fc8c",
+      "AttachmentMode": "StackTop",
+      "Position": [
+        0,
+        1.075,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "6bec3252c5",
+      "PartId": "tank_fl400",
+      "ParentInstanceId": "c19092fc8c",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -1.575,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "0d04fb0b94",
+      "PartId": "air_intake",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        0.829,
+        -1.1749999999999998,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 806124
+    },
+    {
+      "InstanceId": "a52076348b",
+      "PartId": "air_intake",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.829,
+        -1.1749999999999998,
+        1.0152321964931558E-16
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 806124
+    },
+    {
+      "InstanceId": "8d6a0f2fb4",
+      "PartId": "wing_delta",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        2.0275,
+        -1.9249999999999998,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 792038
+    },
+    {
+      "InstanceId": "9d283b8ed2",
+      "PartId": "wing_delta",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -2.0275,
+        -1.9249999999999998,
+        2.482971385271258E-16
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 792038
+    },
+    {
+      "InstanceId": "cb581d3d11",
+      "PartId": "elevon_control",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        1.3475,
+        -2.475,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 95364
+    },
+    {
+      "InstanceId": "c66e9b2814",
+      "PartId": "elevon_control",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -1.3475,
+        -2.475,
+        1.6502115618510584E-16
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 95364
+    },
+    {
+      "InstanceId": "7e01ffa10f",
+      "PartId": "wheel_gear",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        4.972066004538254E-17,
+        -1.975,
+        0.812
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865475,
+        -0,
+        0.7071067811865476
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 80238
+    },
+    {
+      "InstanceId": "98c016b6bd",
+      "PartId": "wheel_gear",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -1.491619801361476E-16,
+        -1.975,
+        -0.812
+      ],
+      "Rotation": [
+        -0,
+        -0.7071067811865476,
+        -0,
+        -0.7071067811865475
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 80238
+    },
+    {
+      "InstanceId": "915f804390",
+      "PartId": "jet_whiplash",
+      "ParentInstanceId": "6bec3252c5",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -3.25,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 0
+    }
+  ]
+}

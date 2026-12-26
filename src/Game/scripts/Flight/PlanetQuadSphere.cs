@@ -21,8 +21,10 @@ public partial class PlanetQuadSphere : Node3D
     private MeshInstance3D _orbitalSphere = null!;
     private MeshInstance3D _atmosphereShell = null!;
     private ShaderMaterial? _atmosphereMat;
+    private ShaderMaterial? _cloudMat;
     private MeshInstance3D _localTerrainPatch = null!;
     private Node3D _launchpadRoot = null!;
+    private Node3D _landingCrosshair = null!;
 
     private Vector3d _lastPatchDir = Vector3d.Zero;
     private double _lastPatchSpacing = -1.0;
@@ -30,13 +32,63 @@ public partial class PlanetQuadSphere : Node3D
     public void Initialize(CelestialBody body)
     {
         _body = body;
+        _atmosphereMat = null;
+        _cloudMat = null;
         foreach (Node c in GetChildren()) c.QueueFree();
 
         BuildOrbitalPlanetMesh();
         BuildLocalTerrainPatchNode();
         BuildLaunchpad();
+        BuildLandingCrosshair();
         _lastPatchDir = Vector3d.Zero;
         _lastPatchSpacing = -1.0;
+    }
+
+    private void BuildLandingCrosshair()
+    {
+        _landingCrosshair = new Node3D { Name = "TrajectoriesCrosshair", Visible = false };
+        var redMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.22f, 0.18f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.25f, 0.15f),
+            EmissionEnergyMultiplier = 2.2f,
+            NoDepthTest = true,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        _landingCrosshair.AddChild(new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 18f, OuterRadius = 24f },
+            MaterialOverride = redMat
+        });
+        _landingCrosshair.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(70f, 2f, 4f) },
+            MaterialOverride = redMat
+        });
+        _landingCrosshair.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(4f, 2f, 70f) },
+            MaterialOverride = redMat
+        });
+        AddChild(_landingCrosshair);
+    }
+
+    public void UpdateLandingMarker(bool visible, Vector3d impactBodyFixed, double ut, Vector3d floatingOriginBodyRel)
+    {
+        if (_landingCrosshair is null || _body is null) return;
+        _landingCrosshair.Visible = visible;
+        if (!visible) return;
+
+        Vector3d impactInertial = _body.RotateToInertial(impactBodyFixed, ut);
+        Vector3d localPos = impactInertial - floatingOriginBodyRel;
+        if (localPos.LengthSquared > 55_000.0 * 55_000.0)
+        {
+            _landingCrosshair.Visible = false;
+            return;
+        }
+        _landingCrosshair.Position = localPos.ToGodot();
+        _landingCrosshair.Quaternion = Quaterniond.FromToRotation(Vector3d.UnitY, impactInertial.Normalized).ToGodot();
     }
 
     private void BuildOrbitalPlanetMesh()
@@ -106,9 +158,23 @@ public partial class PlanetQuadSphere : Node3D
         };
         AddChild(_orbitalSphere);
 
-        // Atmosphere limb shell for atmospheric bodies
+        // EVE-style drifting cloud deck + Atmosphere Rayleigh limb shell for atmospheric bodies
         if (_body.Atmosphere.HasAtmosphere)
         {
+            var cloudShader = GD.Load<Shader>("res://shaders/clouds.gdshader");
+            if (cloudShader is not null)
+            {
+                _cloudMat = new ShaderMaterial { Shader = cloudShader };
+                float cloudR = (float)((_body.RadiusMeters + 11_000.0) * ScaledFactor);
+                _orbitalSphere.AddChild(new MeshInstance3D
+                {
+                    Name = "EveCloudShell",
+                    Mesh = new SphereMesh { Radius = cloudR, Height = cloudR * 2f, RadialSegments = 48, Rings = 24 },
+                    MaterialOverride = _cloudMat,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+                });
+            }
+
             var shader = GD.Load<Shader>("res://shaders/atmosphere.gdshader");
             _atmosphereMat = new ShaderMaterial { Shader = shader };
             _atmosphereMat.SetShaderParameter("scatter_color", SimMathBridge.ToColor(_body.AtmosphereColorRgb));
@@ -183,6 +249,26 @@ public partial class PlanetQuadSphere : Node3D
             MaterialOverride = towerMat,
             Position = new Vector3(9.2f, 18f, 0)
         });
+
+        // Aurelia Space Center 1,400m Asphalt Runway stretching Eastward (-Z local) beside the pad
+        var asphaltMat = Visuals.PartMeshFactory.CreateMaterial(new Color(0.15f, 0.16f, 0.18f), 0.08f, 0.92f);
+        var stripeMat = Visuals.PartMeshFactory.CreateMaterial(new Color(0.95f, 0.96f, 0.98f), 0.05f, 0.6f);
+        var runway = new Node3D { Name = "AureliaRunway", Position = new Vector3(58f, -0.4f, -660f) };
+        _launchpadRoot.AddChild(runway);
+        runway.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(42f, 1.0f, 1400f) },
+            MaterialOverride = asphaltMat
+        });
+        for (int s = -640; s <= 640; s += 80)
+        {
+            runway.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(1.4f, 0.08f, 32f) },
+                MaterialOverride = stripeMat,
+                Position = new Vector3(0, 0.52f, s)
+            });
+        }
     }
 
     /// <summary>
@@ -210,6 +296,11 @@ public partial class PlanetQuadSphere : Node3D
 
         if (_atmosphereMat is not null)
             _atmosphereMat.SetShaderParameter("sun_direction", sunDirWorld.Normalized.ToGodot());
+        if (_cloudMat is not null)
+        {
+            _cloudMat.SetShaderParameter("sun_direction", sunDirWorld.Normalized.ToGodot());
+            _cloudMat.SetShaderParameter("time_offset", (float)(ut * 0.04));
+        }
 
         // 2. Rebuild dynamic quad-patch mesh when vessel moves or changes altitude band
         if (showLocalPatch)

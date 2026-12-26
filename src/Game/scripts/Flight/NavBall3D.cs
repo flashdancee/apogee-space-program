@@ -101,6 +101,10 @@ public partial class NavBall3D : Control
         CreateMarker("RadialOut", "◇", new Color(0.22f, 0.88f, 1.0f));
         CreateMarker("RadialIn", "◆", new Color(0.22f, 0.88f, 1.0f));
         CreateMarker("Maneuver", "✦", new Color(0.32f, 0.56f, 1.0f));
+        CreateMarker("Target", "⊕", new Color(1.0f, 0.28f, 0.68f));
+        CreateMarker("AntiTarget", "⊘", new Color(1.0f, 0.28f, 0.68f));
+        CreateMarker("TargetPrograde", "▷", new Color(1.0f, 0.78f, 0.22f));
+        CreateMarker("TargetRetrograde", "◁", new Color(1.0f, 0.78f, 0.22f));
 
         _headingLabel = new Label
         {
@@ -132,7 +136,7 @@ public partial class NavBall3D : Control
     }
 
     /// <summary>
-    /// Updates 3D NavBall attitude and projects orbital/maneuver direction markers onto the front hemisphere.
+    /// Updates 3D NavBall attitude and projects orbital, maneuver, and rendezvous target direction markers.
     /// </summary>
     public void UpdateNavBall(
         Quaterniond vesselOrientationWorld,
@@ -140,14 +144,16 @@ public partial class NavBall3D : Control
         Vector3d progradeWorld,
         Vector3d normalWorld,
         Vector3d radialOutWorld,
-        Vector3d? maneuverDirWorld)
+        Vector3d? maneuverDirWorld,
+        Vector3d? targetDirWorld = null,
+        Vector3d? targetRelProgradeWorld = null)
     {
         // Surface-aligned basis: X = East, Y = Up (sky hemisphere), Z = South (-North)
         // Standard NavBall texture has +Y = Sky (Blue), -Y = Ground (Brown), +Z = South / -Z = North
         Quaterniond surfaceQuat = Quaterniond.FromBasis(surfaceFrame.East, surfaceFrame.Up, -surfaceFrame.North);
 
         // Rocket nose is +Y in vessel local space; camera looks along -Z into the NavBall.
-        // Map vessel nose (+Y) onto camera forward (-Z) by rotating +90 deg around X.
+        // Map vessel nose (+Y) onto camera forward (-Z) by rotating -90 deg around X.
         Quaterniond noseToForward = Quaterniond.FromAxisAngle(Vector3d.UnitX, -AstroConstants.HalfPi);
         Quaterniond navQuat = (vesselOrientationWorld * noseToForward).Conjugate * surfaceQuat;
         _ballSphere.Quaternion = navQuat.Normalized.ToGodot();
@@ -173,6 +179,28 @@ public partial class NavBall3D : Control
             ProjectMarker("Maneuver", worldToVessel.Rotate(man.Normalized));
         else
             _markers["Maneuver"].Visible = false;
+
+        if (targetDirWorld is { LengthSquared: > 0.25 } tgt)
+        {
+            ProjectMarker("Target", worldToVessel.Rotate(tgt.Normalized));
+            ProjectMarker("AntiTarget", worldToVessel.Rotate(-tgt.Normalized));
+        }
+        else
+        {
+            _markers["Target"].Visible = false;
+            _markers["AntiTarget"].Visible = false;
+        }
+
+        if (targetRelProgradeWorld is { LengthSquared: > 0.25 } relPro)
+        {
+            ProjectMarker("TargetPrograde", worldToVessel.Rotate(relPro.Normalized));
+            ProjectMarker("TargetRetrograde", worldToVessel.Rotate(-relPro.Normalized));
+        }
+        else
+        {
+            _markers["TargetPrograde"].Visible = false;
+            _markers["TargetRetrograde"].Visible = false;
+        }
     }
 
     private void ProjectMarker(string key, Vector3d dirVesselLocal)

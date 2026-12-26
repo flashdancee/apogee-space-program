@@ -1,0 +1,158 @@
+{
+  "Name": "Flea-1 Sounding Starter",
+  "RootPartId": "828a77a8dd",
+  "Parts": [
+    {
+      "InstanceId": "828a77a8dd",
+      "PartId": "pod_mk1",
+      "ParentInstanceId": null,
+      "AttachmentMode": "Root",
+      "Position": [
+        0,
+        0,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "27ca3909e3",
+      "PartId": "chute_mk1",
+      "ParentInstanceId": "828a77a8dd",
+      "AttachmentMode": "StackTop",
+      "Position": [
+        0,
+        0.795,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "2a099024a6",
+      "PartId": "sci_goo",
+      "ParentInstanceId": "828a77a8dd",
+      "AttachmentMode": "Radial",
+      "Position": [
+        0.812,
+        -0.1,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 68579
+    },
+    {
+      "InstanceId": "32af5e4129",
+      "PartId": "sci_goo",
+      "ParentInstanceId": "828a77a8dd",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.812,
+        -0.1,
+        9.944132009076508E-17
+      ],
+      "Rotation": [
+        -0,
+        -1,
+        -0,
+        6.123233995736766E-17
+      ],
+      "StageIndex": 0,
+      "SymmetryGroupId": 68579
+    },
+    {
+      "InstanceId": "61fb5dbbbb",
+      "PartId": "srb_flea",
+      "ParentInstanceId": "828a77a8dd",
+      "AttachmentMode": "StackBottom",
+      "Position": [
+        0,
+        -1.45,
+        0
+      ],
+      "Rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 0
+    },
+    {
+      "InstanceId": "d94c5da969",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "61fb5dbbbb",
+      "AttachmentMode": "Radial",
+      "Position": [
+        1.0925,
+        -1.9,
+        0
+      ],
+      "Rotation": [
+        -0,
+        -0,
+        -0,
+        1
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 460919
+    },
+    {
+      "InstanceId": "82961fef20",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "61fb5dbbbb",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.5462499999999998,
+        -1.9,
+        0.9461327536344993
+      ],
+      "Rotation": [
+        -0,
+        -0.8660254037844386,
+        -0,
+        0.5000000000000001
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 460919
+    },
+    {
+      "InstanceId": "0899635cee",
+      "PartId": "fin_stabilizer",
+      "ParentInstanceId": "61fb5dbbbb",
+      "AttachmentMode": "Radial",
+      "Position": [
+        -0.5462500000000005,
+        -1.9,
+        -0.946132753634499
+      ],
+      "Rotation": [
+        -0,
+        -0.8660254037844387,
+        -0,
+        -0.4999999999999998
+      ],
+      "StageIndex": 1,
+      "SymmetryGroupId": 460919
+    }
+  ]
+}

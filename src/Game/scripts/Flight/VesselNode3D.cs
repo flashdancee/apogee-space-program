@@ -18,6 +18,8 @@ public partial class VesselNode3D : RigidBody3D
     public CompoundMassProperties MassProps { get; private set; }
 
     private Node3D _visualContainer = null!;
+    private MeshInstance3D? _reentryPlasmaShell;
+    private ShaderMaterial? _reentryPlasmaMat;
     private readonly Dictionary<string, PartMeshFactory.PartVisualHandles> _partVisuals = new();
 
     public void Initialize(VesselGraph graph)
@@ -40,6 +42,8 @@ public partial class VesselNode3D : RigidBody3D
         foreach (Node child in GetChildren())
             child.QueueFree();
         _partVisuals.Clear();
+        _reentryPlasmaShell = null;
+        _reentryPlasmaMat = null;
 
         _visualContainer = new Node3D { Name = "PartsVisual" };
         AddChild(_visualContainer);
@@ -55,6 +59,26 @@ public partial class VesselNode3D : RigidBody3D
         }
 
         SyncMassProperties();
+
+        // Firefly-style hypersonic reentry bow-shock plasma envelope
+        var plasmaShader = GD.Load<Shader>("res://shaders/reentry_plasma.gdshader");
+        if (plasmaShader is not null)
+        {
+            _reentryPlasmaMat = new ShaderMaterial { Shader = plasmaShader };
+            _reentryPlasmaMat.SetShaderParameter("intensity", 0.0f);
+            float hSpan = System.Math.Max(2.4f, (float)(MassProps.HighestPointLocalY - MassProps.LowestPointLocalY) * 0.65f);
+            float rSpan = System.Math.Max(1.4f, hSpan * 0.45f);
+            _reentryPlasmaShell = new MeshInstance3D
+            {
+                Name = "FireflyPlasmaEnvelope",
+                Mesh = new SphereMesh { Radius = rSpan, Height = hSpan * 2.1f, RadialSegments = 24, Rings = 14 },
+                MaterialOverride = _reentryPlasmaMat,
+                Position = MassProps.CenterOfMassLocal.ToGodot(),
+                Visible = false,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            AddChild(_reentryPlasmaShell);
+        }
     }
 
     public void SyncMassProperties()
@@ -72,16 +96,41 @@ public partial class VesselNode3D : RigidBody3D
 
     /// <summary>
     /// Updates engine plumes (expanding in vacuum!), gimbal visual angle, parachute canopies,
-    /// landing leg extension, and blackbody reentry thermal glow across every part.
+    /// landing leg extension, blackbody thermal glow, and Firefly reentry plasma envelope.
     /// </summary>
-    public void UpdatePartVisuals(double pressureAtm, Vector3d controlCmdLocal, bool landingLegsDeployed, float dt)
+    public void UpdatePartVisuals(
+        double pressureAtm,
+        Vector3d controlCmdLocal,
+        bool landingLegsDeployed,
+        float dt,
+        bool rcsFiring = false,
+        double maxThermalFraction = 0.0,
+        Vector3d? airVelocityLocal = null)
     {
         float vacFactor = (float)System.Math.Clamp(1.0 - pressureAtm, 0.0, 1.0);
+
+        if (_reentryPlasmaShell is not null && _reentryPlasmaMat is not null)
+        {
+            float plasmaInt = Mathf.Clamp((float)((maxThermalFraction - 0.16) / 0.55), 0.0f, 1.0f);
+            _reentryPlasmaShell.Visible = plasmaInt > 0.02f;
+            if (_reentryPlasmaShell.Visible)
+            {
+                _reentryPlasmaMat.SetShaderParameter("intensity", plasmaInt);
+                Vector3 vDir = airVelocityLocal is { LengthSquared: > 1.0 } av
+                    ? av.Normalized.ToGodot()
+                    : Vector3.Down;
+                _reentryPlasmaMat.SetShaderParameter("velocity_dir_local", vDir);
+            }
+        }
 
         foreach (var part in Graph.Parts)
         {
             if (!_partVisuals.TryGetValue(part.InstanceId, out var h))
                 continue;
+
+            // 0. RCS cold-gas thruster puffs
+            if (h.RcsPuffRoot is not null)
+                h.RcsPuffRoot.Visible = rcsFiring;
 
             // 1. Engine exhaust plume & gimbal deflection
             if (h.PlumeMesh is not null && h.PlumeMaterial is not null)

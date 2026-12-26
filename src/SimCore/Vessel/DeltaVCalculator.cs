@@ -37,7 +37,7 @@ public static class DeltaVCalculator
 
         var sim = vessel.Clone();
         double initialWet = sim.Parts.Sum(p => p.TotalMassKg);
-        double initialDry = sim.Parts.Sum(p => p.Definition.DryMassKg);
+        double initialDry = sim.Parts.Sum(p => p.ScaledDryMassKg);
 
         int maxStage = sim.MaxStageIndex;
         var stageStats = new List<StageDeltaVStats>();
@@ -85,13 +85,14 @@ public static class DeltaVCalculator
                 if (!HasAnyFuelForEngine(sim, engPart))
                     continue;
                 var spec = engPart.Definition.Engine!;
-                totalThrustVacN += spec.GetThrustNewtonsAtPressure(0.0);
-                totalThrustSlN += spec.GetThrustNewtonsAtPressure(1.0);
-                totalFlowKgPerSec += spec.GetFullThrottleMassFlowKgPerSec();
+                double scaleSq = engPart.ScaleFactor * engPart.ScaleFactor;
+                totalThrustVacN += spec.GetThrustNewtonsAtPressure(0.0) * scaleSq;
+                totalThrustSlN += spec.GetThrustNewtonsAtPressure(1.0) * scaleSq;
+                totalFlowKgPerSec += spec.GetFullThrottleMassFlowKgPerSec() * scaleSq;
                 fueledEngines++;
             }
 
-            if (fueledEngines == 0 || totalFlowKgPerSec <= 1e-6)
+            if (fueledEngines == 0 || totalFlowKgPerSec <= 1e-9)
             {
                 stageStats.Add(new StageDeltaVStats(
                     stage, startMass, startMass, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
@@ -101,11 +102,11 @@ public static class DeltaVCalculator
             double effIspVac = totalThrustVacN / (totalFlowKgPerSec * AstroConstants.StandardGravity);
             double effIspSl = totalThrustSlN / (totalFlowKgPerSec * AstroConstants.StandardGravity);
 
-            // Time-step propellant burn in small increments until all active engines in this stage deplete
+            // Adaptive dt so high-Isp Ion engines (hours of burn time) simulate accurately within maxSteps
+            double dt = effIspVac > 1200.0 ? 2.5 : 0.25;
             double burnTime = 0.0;
             double stageDvVac = 0.0;
             double stageDvSl = 0.0;
-            const double dt = 0.25;
             const int maxSteps = 20_000;
 
             for (int step = 0; step < maxSteps; step++)
@@ -120,8 +121,9 @@ public static class DeltaVCalculator
                     if (sim.TryConsumeEnginePropellant(engPart, 1.0, dt, out double frac))
                     {
                         var spec = engPart.Definition.Engine!;
-                        stepThrustVac += spec.GetThrustNewtonsAtPressure(0.0) * frac;
-                        stepThrustSl += spec.GetThrustNewtonsAtPressure(1.0) * frac;
+                        double scaleSq = engPart.ScaleFactor * engPart.ScaleFactor;
+                        stepThrustVac += spec.GetThrustNewtonsAtPressure(0.0) * scaleSq * frac;
+                        stepThrustSl += spec.GetThrustNewtonsAtPressure(1.0) * scaleSq * frac;
                         anyBurned = true;
                     }
                 }
@@ -172,8 +174,13 @@ public static class DeltaVCalculator
         if (spec is null) return false;
         if (string.Equals(spec.PropellantType, "SolidFuel", StringComparison.OrdinalIgnoreCase))
             return engPart.GetResource("SolidFuel") > 1e-6;
+        if (string.Equals(spec.PropellantType, "XenonElectric", StringComparison.OrdinalIgnoreCase))
+            return vessel.Parts.Any(p => p.GetResource("XenonGas") > 1e-6);
 
         var connected = vessel.GetFuelConnectedParts(engPart);
+        if (string.Equals(spec.PropellantType, "LiquidFuelOnly", StringComparison.OrdinalIgnoreCase) || spec.RequiresIntakeAir)
+            return connected.Any(p => p.GetResource("LiquidFuel") > 1e-6);
+
         return connected.Any(p => p.GetResource("LiquidFuel") > 1e-6)
             && connected.Any(p => p.GetResource("Oxidizer") > 1e-6);
     }
