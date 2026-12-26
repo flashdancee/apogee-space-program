@@ -149,6 +149,8 @@ public sealed class PartDefinition
     public double ReactionWheelTorqueNm { get; init; }
     public double SolarPowerPerSec { get; init; }
     public double ScienceBaseValue { get; init; }
+    public string? ExperimentId { get; init; }
+    public bool IsAntenna { get; init; }
     public bool IsLandingLeg { get; init; }
     public bool IsLandingGear { get; init; }
 

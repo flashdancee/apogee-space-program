@@ -175,68 +175,54 @@ public partial class MainMenuController : Node3D
         vbox.AddChild(new HSeparator());
 
         var session = GameSession.Instance;
+        double repPct = SimCore.Career.CareerSaveData.ReputationPercent(session.Reputation);
         var statsLabel = new Label
         {
             Text = $"System: {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies)  |  Parts: {session.PartRegistry.All.Count}\n" +
-                   $"Mode: {(session.IsSandboxMode ? "SANDBOX" : "CAREER")}  |  Funds: ${session.Funds:N0}  |  Science: {session.SpendableScience:F1}"
+                   $"Active Save [{session.Mode}]: Funds ${session.Funds:N0}  |  Science {session.SpendableScience:F1} ⚛  |  Rep {repPct:F0}% ★"
         };
         statsLabel.AddThemeFontSizeOverride("font_size", 13);
         statsLabel.AddThemeColorOverride("font_color", new Color(0.75f, 0.88f, 0.78f));
         vbox.AddChild(statsLabel);
 
-        var modeCheck = new CheckButton
-        {
-            Text = "Sandbox Mode (Uncheck for Career Tech Tree & Funds)",
-            ButtonPressed = session.IsSandboxMode
-        };
-        modeCheck.Toggled += on =>
-        {
-            session.IsSandboxMode = on;
-            statsLabel.Text = $"System: {session.SolarSystem.Name} ({session.SolarSystem.Bodies.Count} bodies)  |  Parts: {session.PartRegistry.All.Count}\n" +
-                              $"Mode: {(session.IsSandboxMode ? "SANDBOX" : "CAREER")}  |  Funds: ${session.Funds:N0}  |  Science: {session.SpendableScience:F1}";
-        };
-        vbox.AddChild(modeCheck);
-
-        if (session.LastMissionSummary is { } summary)
-        {
-            var lastLbl = new Label
-            {
-                Text = $"Last Mission: {summary.VesselName} • Max Alt {SimMathBridge.FormatDistance(summary.MaxAltitudeMeters)} • +{summary.TotalScienceEarned:F1} Science",
-                AutowrapMode = TextServer.AutowrapMode.Word
-            };
-            lastLbl.AddThemeFontSizeOverride("font_size", 13);
-            lastLbl.AddThemeColorOverride("font_color", new Color(1.0f, 0.86f, 0.45f));
-            vbox.AddChild(lastLbl);
-        }
-
         vbox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 4) });
 
-        var buildRow = new HBoxContainer();
-        buildRow.AddThemeConstantOverride("separation", 8);
-        vbox.AddChild(buildRow);
-        AddCompactButton(buildRow, "VAB (Rockets)", new Color(0.16f, 0.46f, 0.82f), () => session.GoToVab(false));
-        AddCompactButton(buildRow, "SPH (Spaceplanes)", new Color(0.18f, 0.52f, 0.58f), () => session.GoToVab(true));
+        if (session.HasSavedCareer)
+        {
+            AddActionButton(vbox, $"Continue Space Program ({session.Mode} Mode)  ▶", new Color(0.14f, 0.52f, 0.34f), () =>
+                session.GoToSpaceCenter());
+        }
 
-        AddActionButton(vbox, "Mission Control, R&D Tech Tree & Crew Complex", new Color(0.26f, 0.38f, 0.56f), () => session.GoToMissionControl());
-        AddActionButton(vbox, "Quick Launch: Orbiter-1 (Aurelia Orbit)", new Color(0.14f, 0.48f, 0.34f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateOrbiter1(session.PartRegistry), fromRunway: false));
-        AddActionButton(vbox, "Quick Launch: Gemini Docking Shuttle (Station Rendezvous)", new Color(0.18f, 0.42f, 0.62f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateOrbitalShuttle(session.PartRegistry), fromRunway: false));
-        AddActionButton(vbox, "Quick Launch: Selene Explorer III (Moon Mission)", new Color(0.42f, 0.28f, 0.62f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateLunarLander(session.PartRegistry), fromRunway: false));
-        AddActionButton(vbox, "Quick Launch: AeroDart Mk1 Jet (Runway Spaceplane)", new Color(0.56f, 0.34f, 0.14f), () =>
-            session.LaunchCraft(StarterCraftFactory.CreateAeroDartJet(session.PartRegistry), fromRunway: true));
+        AddActionButton(vbox, "Start New CAREER Mode (Contracts, Funds, R&D & Facilities)", new Color(0.16f, 0.44f, 0.82f), () =>
+        {
+            session.StartNewGame(SimCore.Career.GameMode.Career);
+            session.GoToSpaceCenter();
+        });
+
+        var modeRow = new HBoxContainer();
+        modeRow.AddThemeConstantOverride("separation", 8);
+        vbox.AddChild(modeRow);
+        AddCompactButton(modeRow, "New SCIENCE Mode", new Color(0.36f, 0.26f, 0.58f), () =>
+        {
+            session.StartNewGame(SimCore.Career.GameMode.Science);
+            session.GoToSpaceCenter();
+        });
+        AddCompactButton(modeRow, "New SANDBOX Mode", new Color(0.52f, 0.34f, 0.14f), () =>
+        {
+            session.StartNewGame(SimCore.Career.GameMode.Sandbox);
+            session.GoToSpaceCenter();
+        });
 
         vbox.AddChild(new HSeparator());
 
-        var controlsHint = new Label
+        var loopHint = new Label
         {
-            Text = "Flight: WASD/QE Attitude • R RCS (IJKL/HN Translate) • Space Stage • T SAS • V EVA (F Flag / B Board) • M Map • F5/F9 Save",
+            Text = "Career Loop: 1. Accept Contract in Mission Control → 2. Build Rocket in VAB → 3. Launch & Gather Science → 4. Recover Craft → 5. Research New Parts in R&D!",
             AutowrapMode = TextServer.AutowrapMode.Word
         };
-        controlsHint.AddThemeFontSizeOverride("font_size", 11);
-        controlsHint.AddThemeColorOverride("font_color", new Color(0.65f, 0.70f, 0.78f));
-        vbox.AddChild(controlsHint);
+        loopHint.AddThemeFontSizeOverride("font_size", 12);
+        loopHint.AddThemeColorOverride("font_color", new Color(0.84f, 0.90f, 0.98f));
+        vbox.AddChild(loopHint);
 
         AddActionButton(vbox, "Quit", new Color(0.32f, 0.16f, 0.18f), () => GetTree().Quit());
     }

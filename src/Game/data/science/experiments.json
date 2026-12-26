@@ -2,24 +2,94 @@
   "experiments": [
     {
       "id": "crew_report",
-      "title": "Crew Flight Report",
-      "baseValue": 8.0,
-      "requiresScienceBay": false,
-      "situations": ["Surface", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+      "title": "Crew Report",
+      "baseValue": 5.0,
+      "maxValue": 5.0,
+      "transmissionEfficiency": 1.0,
+      "biomeDependent": true,
+      "requiresCrew": true,
+      "requiresEva": false,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": null,
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
     },
     {
-      "id": "telemetry_scan",
-      "title": "Gravimetric & Radiation Scan",
-      "baseValue": 20.0,
-      "requiresScienceBay": true,
-      "situations": ["Surface", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+      "id": "eva_report",
+      "title": "EVA Report",
+      "baseValue": 8.0,
+      "maxValue": 8.0,
+      "transmissionEfficiency": 1.0,
+      "biomeDependent": true,
+      "requiresCrew": true,
+      "requiresEva": true,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": null,
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "mystery_goo",
+      "title": "Mystery Goo Observation",
+      "baseValue": 10.0,
+      "maxValue": 13.0,
+      "transmissionEfficiency": 0.30,
+      "biomeDependent": true,
+      "requiresCrew": false,
+      "requiresEva": false,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": "sci_goo",
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "temperature_scan",
+      "title": "Temperature Scan",
+      "baseValue": 8.0,
+      "maxValue": 8.0,
+      "transmissionEfficiency": 0.50,
+      "biomeDependent": true,
+      "requiresCrew": false,
+      "requiresEva": false,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": "sci_thermometer",
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "barometer_scan",
+      "title": "Atmospheric Pressure Scan",
+      "baseValue": 12.0,
+      "maxValue": 12.0,
+      "transmissionEfficiency": 0.50,
+      "biomeDependent": true,
+      "requiresCrew": false,
+      "requiresEva": false,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": "sci_barometer",
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
+    },
+    {
+      "id": "materials_study",
+      "title": "SC-1 Materials Study",
+      "baseValue": 25.0,
+      "maxValue": 32.0,
+      "transmissionEfficiency": 0.35,
+      "biomeDependent": true,
+      "requiresCrew": false,
+      "requiresEva": false,
+      "requiresSurfaceSampleUnlock": false,
+      "requiredPartId": "science_bay",
+      "situations": ["SurfaceLanded", "SurfaceSplashed", "FlyingLow", "FlyingHigh", "SpaceLow", "SpaceHigh"]
     },
     {
       "id": "surface_sample",
-      "title": "Regolith & Surface Analysis",
+      "title": "Surface Regolith Sample",
       "baseValue": 30.0,
-      "requiresScienceBay": false,
-      "situations": ["Surface"]
+      "maxValue": 40.0,
+      "transmissionEfficiency": 0.25,
+      "biomeDependent": true,
+      "requiresCrew": true,
+      "requiresEva": true,
+      "requiresSurfaceSampleUnlock": true,
+      "requiredPartId": null,
+      "situations": ["SurfaceLanded", "SurfaceSplashed"]
     }
   ]
 }

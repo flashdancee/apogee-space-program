@@ -154,30 +154,40 @@ public sealed class Milestone2Tests
         var tree = TechTree.LoadFromFile(Path.Combine(careerDir, "tech_tree.json"));
         var contracts = ContractManager.LoadFromFile(Path.Combine(careerDir, "contracts.json"));
 
-        // Starter node unlocked; heavy_lift locked in Career, unlocked in Sandbox
+        // Starter node unlocked; heavy_rocketry locked in Career, unlocked in Sandbox
         Assert.True(tree.IsPartUnlocked("pod_mk1", sandboxMode: false));
+        Assert.True(tree.IsPartUnlocked("srb_flea", sandboxMode: false));
         Assert.False(tree.IsPartUnlocked("engine_mainsail", sandboxMode: false));
         Assert.True(tree.IsPartUnlocked("engine_mainsail", sandboxMode: true));
 
-        // Unlock basic_rocketry (15 science)
-        double sci = 25.0;
+        // Unlock basic_rocketry (5 science)
+        double sci = 12.0;
         Assert.True(tree.TryUnlockNode("basic_rocketry", ref sci));
-        Assert.Equal(10.0, sci, 3);
+        Assert.Equal(7.0, sci, 3);
         Assert.True(tree.IsPartUnlocked("engine_swivel", sandboxMode: false));
 
-        // Cannot skip prerequisites to heavy_lift
+        // Cannot skip prerequisites to heavy_rocketry
         double bigSci = 500.0;
-        Assert.False(tree.TryUnlockNode("heavy_lift", ref bigSci));
+        Assert.False(tree.TryUnlockNode("heavy_rocketry", ref bigSci));
 
-        // Contract progression: reaching 6 km completes first_launch and unlocks karman_line
+        // Accept first storyline contract ("Launch our first vessel! Reach 1,000 m") with Advance payout
+        double funds = 25_000.0;
+        Assert.True(contracts.TryAcceptContract("launch_first_vessel", maxActiveSlots: 3, ref funds, out var acc));
+        Assert.NotNull(acc);
+        Assert.True(funds > 25_000.0, "Accepting contract should pay Advance Funds");
+
+        // Reaching 1,500 m completes launch_first_vessel and makes high_altitude_5km available
         var completed1 = contracts.EvaluateFlight(new FlightContractSnapshot(
-            CurrentBodyId: "aurelia", AltitudeAslMeters: 6_000.0, PeriapsisAltitudeMeters: -500_000.0,
-            ApoapsisAltitudeMeters: 8_000.0, IsHyperbolic: false, IsLanded: false, MaxAltitudeMeters: 6_000.0,
-            HasDockedThisMission: false, BodiesWithPlantedFlags: new HashSet<string>()));
+            CurrentBodyId: "aurelia", AltitudeAslMeters: 1_500.0, SurfaceSpeedMs: 180.0,
+            PeriapsisAltitudeMeters: -500_000.0, ApoapsisAltitudeMeters: 2_000.0,
+            IsHyperbolic: false, IsLanded: false, MaxAltitudeMeters: 1_500.0,
+            HasDockedThisMission: false, HasGatheredScienceOnBodyThisMission: false,
+            ActiveVesselPartIds: new HashSet<string> { "pod_mk1", "srb_flea" },
+            BodiesWithPlantedFlags: new HashSet<string>()));
 
         Assert.Single(completed1);
-        Assert.Equal("first_launch", completed1[0].Id);
-        Assert.Contains(contracts.ActiveContracts, c => c.Id == "karman_line");
+        Assert.Equal("launch_first_vessel", completed1[0].Id);
+        Assert.Contains(contracts.AvailableContracts, c => c.Id == "high_altitude_5km");
     }
 
     [Fact]

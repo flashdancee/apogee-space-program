@@ -257,12 +257,12 @@ public sealed class VesselPhysicsTests
         var lander = StarterCraftFactory.CreateLunarLander(reg);
 
         var ledger = new ScienceLedger();
-        var r1 = ledger.CollectExperiment("telemetry_scan", "Gravimetric Scan", 20.0, selene, FlightSituation.Surface, lander, requiresScienceBay: true);
+        var r1 = ledger.CollectExperiment("telemetry_scan", "Gravimetric Scan", 20.0, selene, FlightSituation.SurfaceLanded, lander, requiresScienceBay: true);
         Assert.NotNull(r1);
         Assert.Equal(80.0, r1.SciencePoints); // 20 * 4.0 Selene surface multiplier
 
         // Duplicate report in same body/situation yields null
-        var dup = ledger.CollectExperiment("telemetry_scan", "Gravimetric Scan", 20.0, selene, FlightSituation.Surface, lander, requiresScienceBay: true);
+        var dup = ledger.CollectExperiment("telemetry_scan", "Gravimetric Scan", 20.0, selene, FlightSituation.SurfaceLanded, lander, requiresScienceBay: true);
         Assert.Null(dup);
         Assert.Equal(80.0, ledger.TotalScience);
     }

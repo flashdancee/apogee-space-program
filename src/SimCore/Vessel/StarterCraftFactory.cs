@@ -9,6 +9,27 @@ namespace Apogee.SimCore.Vessel;
 public static class StarterCraftFactory
 {
     /// <summary>
+    /// Genuine Day-1 Career Mode rocket built strictly from Tier-0 Start Node parts:
+    /// Mk1 Command Pod + Mk1 Parachute + Mystery Goo + RT-5 Flea SRB + 3 Fins (~2.7t, easily clears 1,000m-5,000m!).
+    /// </summary>
+    public static VesselGraph CreateFleaStarter(PartRegistry reg)
+    {
+        var g = new VesselGraph { Name = "Flea-1 Sounding Starter" };
+        var pod = new PartInstance(reg.Get("pod_mk1")) { LocalPosition = Vector3d.Zero, StageIndex = 0 };
+        g.AddPart(pod);
+
+        g.AttachStackAbove(pod, reg.Get("chute_mk1"), stageIndex: 0);
+        if (reg.TryGet("sci_goo", out var gooDef))
+            g.AttachRadialSymmetry(pod, gooDef, symmetryCount: 2, verticalOffsetMeters: -0.1, stageIndex: 0);
+
+        var fleaDef = reg.TryGet("srb_flea", out var f) ? f : reg.Get("srb_hammer");
+        var srb = g.AttachStackBelow(pod, fleaDef, stageIndex: 1);
+        g.AttachRadialSymmetry(srb, reg.Get("fin_stabilizer"), symmetryCount: 3, verticalOffsetMeters: -0.45, stageIndex: 1);
+
+        return g;
+    }
+
+    /// <summary>
     /// Simple suborbital sounding rocket (~1,700 m/s Delta-V) for first launches and parachute recovery.
     /// </summary>
     public static VesselGraph CreateHopper(PartRegistry reg)

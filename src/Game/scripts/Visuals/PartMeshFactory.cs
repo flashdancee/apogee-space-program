@@ -163,6 +163,26 @@ public static class PartMeshFactory
                 });
                 break;
 
+            case "GooCanister":
+                AddCylinder(root, rTop, rBot, h, 16, mainMat, Vector3.Zero);
+                var gooMat = CreateMaterial(SimMathBridge.ToColor(def.AccentColorRgb), metallic: 0.1f, roughness: 0.2f);
+                gooMat.EmissionEnabled = true;
+                gooMat.Emission = SimMathBridge.ToColor(def.AccentColorRgb);
+                gooMat.EmissionEnergyMultiplier = 0.65f;
+                AddBox(root, new Vector3(rBot * 0.9f, h * 0.45f, 0.08f), gooMat, new Vector3(rBot * 0.75f, 0, 0));
+                break;
+
+            case "Antenna":
+                AddCylinder(root, rBot, rBot * 1.2f, h * 0.22f, 12, accentMat, new Vector3(0, -h * 0.38f, 0));
+                AddCylinder(root, 0.015f, 0.03f, h * 0.85f, 8, mainMat, new Vector3(0, h * 0.08f, 0));
+                root.AddChild(new MeshInstance3D
+                {
+                    Mesh = new SphereMesh { Radius = 0.055f, Height = 0.11f },
+                    MaterialOverride = accentMat,
+                    Position = new Vector3(0, h * 0.50f, 0)
+                });
+                break;
+
             case "Cone":
                 AddCylinder(root, rTop, rBot, h, 20, mainMat, Vector3.Zero);
                 AddCylinder(root, rBot * 0.65f, rBot * 0.76f, h * 0.16f, 20, accentMat, new Vector3(0, -h * 0.18f, 0));

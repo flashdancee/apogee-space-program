@@ -3,90 +3,114 @@
     {
       "id": "start",
       "name": "Start — Sounding Rockets",
-      "description": "Foundational crew capsule, solid rocket booster, parachute, fins, and basic stack decoupler.",
+      "description": "Day-1 Career starter kit: Mk1 Command Pod, RT-5 Flea SRB, Mk1 Parachute, Mystery Goo, and Basic Fins.",
       "tier": 0,
       "scienceCost": 0.0,
       "prerequisites": [],
       "unlockedPartIds": [
         "pod_mk1",
-        "srb_hammer",
+        "srb_flea",
         "chute_mk1",
-        "fin_stabilizer",
-        "decoupler_stack_125",
-        "nosecone_aero"
+        "sci_goo",
+        "fin_stabilizer"
       ]
     },
     {
       "id": "basic_rocketry",
-      "name": "Basic Liquid Rocketry",
-      "description": "Gimbaled liquid ascent engines and modular bipropellant tanks for reaching space.",
+      "name": "Basic Rocketry",
+      "description": "First liquid fuel propulsion: LV-T45 Kestrel gimbaled engine, A-100 tank, and larger RT-10 Anvil SRB.",
       "tier": 1,
-      "scienceCost": 15.0,
+      "scienceCost": 5.0,
       "prerequisites": ["start"],
       "unlockedPartIds": [
-        "tank_fl100",
-        "tank_fl400",
         "engine_swivel",
-        "decoupler_radial"
+        "tank_fl100",
+        "srb_hammer"
+      ]
+    },
+    {
+      "id": "engineering_101",
+      "name": "Engineering 101",
+      "description": "Essential staging & instrumentation: TD-12 Stack Decoupler, 2HOT Thermometer, and Communotron 16 Antenna.",
+      "tier": 1,
+      "scienceCost": 5.0,
+      "prerequisites": ["start"],
+      "unlockedPartIds": [
+        "decoupler_stack_125",
+        "sci_thermometer",
+        "antenna_comm16"
       ]
     },
     {
       "id": "survivability",
-      "name": "Orbital Survivability & Science",
-      "description": "Ablative heat shields for orbital reentry, telemetry science bays, and solar power.",
-      "tier": 1,
-      "scienceCost": 20.0,
-      "prerequisites": ["start"],
+      "name": "Survivability",
+      "description": "Reentry thermal protection and precision instruments: Ablative Heat Shield, Barometer, and Retractable Landing Legs.",
+      "tier": 2,
+      "scienceCost": 15.0,
+      "prerequisites": ["engineering_101"],
       "unlockedPartIds": [
         "heatshield_125",
-        "science_bay",
-        "solar_panel",
-        "probe_octo"
-      ]
-    },
-    {
-      "id": "general_rocketry",
-      "name": "Orbital Propulsion",
-      "description": "High-efficiency vacuum upper-stage engines, long core tanks, and lunar landing legs.",
-      "tier": 2,
-      "scienceCost": 45.0,
-      "prerequisites": ["basic_rocketry", "survivability"],
-      "unlockedPartIds": [
-        "tank_fl800",
-        "engine_terrier",
+        "sci_barometer",
         "leg_lander"
       ]
     },
     {
-      "id": "flight_control",
-      "name": "RCS & Flight Control",
-      "description": "6-DOF cold-gas RCS thrusters and pressurized monopropellant tanks for precision maneuvering.",
+      "id": "stability",
+      "name": "Stability & Staging",
+      "description": "Aerodynamic Nose Cones and TT-38 Radial Decouplers for multi-booster parallel staging.",
       "tier": 2,
-      "scienceCost": 50.0,
+      "scienceCost": 18.0,
+      "prerequisites": ["basic_rocketry", "engineering_101"],
+      "unlockedPartIds": [
+        "nosecone_aero",
+        "decoupler_radial"
+      ]
+    },
+    {
+      "id": "general_rocketry",
+      "name": "General Rocketry",
+      "description": "Orbital-class tanks and vacuum propulsion: A-400 & A-800 tanks plus the LV-909 Vesper vacuum engine.",
+      "tier": 2,
+      "scienceCost": 20.0,
       "prerequisites": ["basic_rocketry"],
+      "unlockedPartIds": [
+        "tank_fl400",
+        "tank_fl800",
+        "engine_terrier"
+      ]
+    },
+    {
+      "id": "basic_science",
+      "name": "Electrics & Science Labs",
+      "description": "Unmanned Octo-1 Probe Core, OX-4L Solar Panels, and SC-1 Materials Science Bay.",
+      "tier": 3,
+      "scienceCost": 45.0,
+      "prerequisites": ["survivability"],
+      "unlockedPartIds": [
+        "probe_octo",
+        "solar_panel",
+        "science_bay"
+      ]
+    },
+    {
+      "id": "flight_control",
+      "name": "Flight Control & RCS",
+      "description": "6-DOF cold-gas RV-105 RCS Thruster Blocks and FL-R25 Monopropellant Tanks.",
+      "tier": 3,
+      "scienceCost": 45.0,
+      "prerequisites": ["stability", "survivability"],
       "unlockedPartIds": [
         "rcs_quad_block",
         "tank_mono_radial"
       ]
     },
     {
-      "id": "orbital_rendezvous",
-      "name": "Orbital Docking & Stations",
-      "description": "Magnetic soft-capture docking rings for station assembly and orbital crew transfers.",
+      "id": "aviation",
+      "name": "Aviation & Spaceplanes",
+      "description": "Supersonic Delta-M Wings, Elevon Control Surfaces, J-404 Turbofan Jet, Air Intakes, and Runway Gear.",
       "tier": 3,
-      "scienceCost": 75.0,
-      "prerequisites": ["flight_control", "general_rocketry"],
-      "unlockedPartIds": [
-        "docking_port_jr"
-      ]
-    },
-    {
-      "id": "spaceplanes",
-      "name": "Aerodynamics & Spaceplanes",
-      "description": "Supersonic delta wings, elevons, air-breathing turbojets, intakes, and runway landing gear.",
-      "tier": 2,
-      "scienceCost": 55.0,
-      "prerequisites": ["basic_rocketry"],
+      "scienceCost": 45.0,
+      "prerequisites": ["stability"],
       "unlockedPartIds": [
         "wing_delta",
         "elevon_control",
@@ -96,11 +120,23 @@
       ]
     },
     {
-      "id": "heavy_lift",
-      "name": "Heavy Lunar Lift",
-      "description": "2.5m Titan boosters and Atlas heavy engines built for crewed Selene and Mintaka expeditions.",
-      "tier": 3,
-      "scienceCost": 95.0,
+      "id": "orbital_rendezvous",
+      "name": "Orbital Docking & Stations",
+      "description": "Clamp-O-Ring 1.25m magnetic docking ports for assembling stations and docking with Apogee Station Alpha.",
+      "tier": 4,
+      "scienceCost": 90.0,
+      "prerequisites": ["flight_control", "general_rocketry"],
+      "requireAllPrerequisites": true,
+      "unlockedPartIds": [
+        "docking_port_jr"
+      ]
+    },
+    {
+      "id": "heavy_rocketry",
+      "name": "Heavy Lunar Lift (Requires R&D Level 2)",
+      "description": "2.5m Titan-1600 booster tanks and RE-M3 Atlas heavy engines built for Selene and Mintaka expeditions.",
+      "tier": 4,
+      "scienceCost": 110.0,
       "prerequisites": ["general_rocketry"],
       "unlockedPartIds": [
         "tank_jumbo25",

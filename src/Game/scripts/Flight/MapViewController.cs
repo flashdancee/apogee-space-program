@@ -380,8 +380,22 @@ public partial class MapViewController : Node3D
         grid.AddChild(_radSpin);
     }
 
+    private bool CanPlanManeuvers()
+    {
+        var session = Autoload.GameSession.Instance;
+        if (session is null || session.Facilities.CanUseManeuverNodes(session.Mode))
+            return true;
+
+        _nodeTimeLabel.Text = "🔒 Upgrade Tracking Station to L2 for Maneuver Nodes";
+        _nodeTimeLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.56f, 0.42f));
+        return false;
+    }
+
     private void CreateNodeAt(double burnUt)
     {
+        if (!CanPlanManeuvers())
+            return;
+        _nodeTimeLabel.AddThemeColorOverride("font_color", Colors.White);
         _currentNode = new ManeuverNode { BurnUt = burnUt };
         SyncSpinsFromNode();
         OnManeuverChanged?.Invoke(_currentNode);
@@ -416,6 +430,11 @@ public partial class MapViewController : Node3D
     private void ApplySpinValuesToNode()
     {
         if (_suppressSpinEvents) return;
+        if (!CanPlanManeuvers())
+        {
+            SyncSpinsFromNode();
+            return;
+        }
         _currentNode ??= new ManeuverNode { BurnUt = _lastUt + 90.0 };
         _currentNode.ProgradeDeltaV = _proSpin.Value;
         _currentNode.NormalDeltaV = _nrmSpin.Value;

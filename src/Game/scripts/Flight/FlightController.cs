@@ -39,7 +39,8 @@ public partial class FlightController : Node3D
     private FlightAudioEngine _audio = null!;
     private EvaController? _evaNode;
     private readonly SasController _sas = new();
-    private readonly ScienceLedger _missionScience = new();
+    private readonly List<ScienceReport> _storedScienceReports = [];
+    private readonly List<ScienceReport> _transmittedScienceReports = [];
     private readonly HashSet<string> _bodiesVisited = new(StringComparer.OrdinalIgnoreCase);
 
     // Live orbital target station ("Apogee Station Alpha" in 100 km circular Aurelia orbit)
@@ -58,6 +59,7 @@ public partial class FlightController : Node3D
     private double _met;
     private bool _launched;
     private bool _isLanded = true;
+    private Vector3d _launchPadPosBodyFixed;
     private Vector3d _floatingOriginBodyRel;
     private Vector3d _vesselPosBodyRel;
     private Vector3d _vesselVelBodyRel;
@@ -78,6 +80,8 @@ public partial class FlightController : Node3D
     private bool _showAgl = true;
     private bool _mapMode;
     private bool _isOnEva;
+    private bool _hasGatheredScienceOnCurrentBody;
+    private bool _achievedOrbitThisMission;
     private double _maxAltitude;
     private double _lastGLoad = 1.0;
     private double _lastDynamicPressure;
@@ -86,6 +90,7 @@ public partial class FlightController : Node3D
     private double _lastJetThrottleAudio;
     private int _prevDeployedChuteCount;
     private double _contractCheckCooldown;
+    private double _hudScienceRefreshCooldown;
 
     private ManeuverNode? _activeManeuver;
     private List<ConicPatch> _cachedPatches = [];
@@ -223,6 +228,7 @@ public partial class FlightController : Node3D
 
         _vesselVelBodyRel = _currentBody.GetRotatingFrameVelocity(_vesselPosBodyRel);
         _floatingOriginBodyRel = _vesselPosBodyRel;
+        _launchPadPosBodyFixed = _currentBody.RotateToBodyFixed(_vesselPosBodyRel, _ut);
 
         _vesselNode.Position = Vector3.Zero;
         _vesselNode.Quaternion = spawnQuat.ToGodot();
@@ -250,7 +256,7 @@ public partial class FlightController : Node3D
         _hud.OnToggleMute += () => _audio.Muted = !_audio.Muted;
         _hud.OnWarpDelta += AdjustWarp;
         _hud.OnWarpToSpecial += StartWarpToSpecial;
-        _hud.OnCollectScience += CollectScienceExperiment;
+        _hud.OnRunExperiment += RunScienceExperiment;
         _hud.OnQuickSave += PerformQuickSave;
         _hud.OnQuickLoad += PerformQuickLoad;
         _hud.OnRecoverVessel += RecoverVessel;
@@ -264,7 +270,7 @@ public partial class FlightController : Node3D
         _hud.OnToggleAltitudeMode += () => _showAgl = !_showAgl;
 
         string site = GameSession.Instance.LaunchFromRunway ? "Aurelia Runway" : "Aurelia Pad";
-        _hud.ShowBanner($"{_vesselGraph.Name} ready on {site} — Press Z (full throttle) + SPACE (stage)!", 5.0);
+        _hud.ShowBanner($"{_vesselGraph.Name} ready on {site} — Run Science on the right, then Z + SPACE to launch!", 5.5);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -747,13 +753,20 @@ public partial class FlightController : Node3D
                 _hud.ShowBanner("Unmanned probe has no crew cabin for EVA!", 2.5);
                 return;
             }
-            var cmdr = GameSession.Instance.CrewRoster.GetActiveCommander();
+            var session = GameSession.Instance;
+            if (!_isLanded && !session.Facilities.CanDoOrbitalEva(session.Mode))
+            {
+                _hud.ShowBanner("🔒 Upgrade Astronaut Complex to Level 2 for Orbital EVA!", 3.5);
+                return;
+            }
+            var cmdr = session.CrewRoster.GetActiveCommander();
             _evaNode = new EvaController { Name = "EvaAstronaut" };
             AddChild(_evaNode);
             Vector3d sideDir = CelestialBody.GetLocalSurfaceFrame(_vesselPosBodyRel).East;
             _evaNode.SpawnFromVessel(cmdr, _vesselPosBodyRel, _vesselVelBodyRel, _floatingOriginBodyRel, sideDir);
             _isOnEva = true;
             _camDist = 7.0f;
+            _hudScienceRefreshCooldown = 0.0;
             _hud.ShowBanner($"{cmdr.Name} on EVA! WASD Move • Shift/Ctrl Jetpack • F Plant Flag • B Board", 5.0);
         }
         else if (_evaNode is not null)
@@ -769,6 +782,7 @@ public partial class FlightController : Node3D
             _evaNode = null;
             _isOnEva = false;
             _camDist = 18.0f;
+            _hudScienceRefreshCooldown = 0.0;
             _hud.ShowBanner("Astronaut boarded command pod.", 2.5);
         }
     }
@@ -807,28 +821,56 @@ public partial class FlightController : Node3D
         _contractCheckCooldown -= dt;
         if (_contractCheckCooldown > 0.0)
             return;
-        _contractCheckCooldown = 1.0;
+        _contractCheckCooldown = 0.75;
 
+        var session = GameSession.Instance;
         KeplerElements orbit = _cachedPatches.Count > 0
             ? _cachedPatches[0].Elements
             : OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
 
+        double altAsl = _currentBody.GetAltitudeAboveSeaLevel(_vesselPosBodyRel);
+        double surfaceSpeedMs = (_vesselVelBodyRel - _currentBody.GetRotatingFrameVelocity(_vesselPosBodyRel)).Length;
+        double peAlt = orbit.PeriapsisAltitude(_currentBody.RadiusMeters);
+        double apAlt = orbit.ApoapsisAltitude(_currentBody.RadiusMeters);
+        bool isStableOrbit = !orbit.IsHyperbolic && peAlt >= (_currentBody.Atmosphere.HasAtmosphere ? _currentBody.Atmosphere.HeightMeters : 5_000.0);
+        if (isStableOrbit && _currentBody.IsHomeworld)
+            _achievedOrbitThisMission = true;
+
+        double distFromPad = 0.0;
+        if (_currentBody.IsHomeworld)
+        {
+            Vector3d curBodyFixed = _currentBody.RotateToBodyFixed(_vesselPosBodyRel, _ut);
+            distFromPad = Vector3d.Distance(curBodyFixed, _launchPadPosBodyFixed);
+        }
+
+        // 1. Evaluate automatic World-Firsts Record-Keeping Society milestones
+        var worldFirsts = session.WorldFirsts.Evaluate(_currentBody.Id, altAsl, surfaceSpeedMs, distFromPad, isStableOrbit);
+        foreach (var wf in worldFirsts)
+        {
+            session.AwardCareerRewards(wf.RewardFunds, wf.RewardScience, wf.RewardReputation);
+            _hud.ShowBanner($"★ WORLD FIRST: {wf.Title} (+${wf.RewardFunds:N0}, +{wf.RewardScience:F1} Sci, +{wf.RewardReputation:F0} Rep)!", 5.0);
+        }
+
+        // 2. Evaluate active Mission Control contracts
         var snap = new FlightContractSnapshot(
             CurrentBodyId: _currentBody.Id,
-            AltitudeAslMeters: _currentBody.GetAltitudeAboveSeaLevel(_vesselPosBodyRel),
-            PeriapsisAltitudeMeters: orbit.PeriapsisAltitude(_currentBody.RadiusMeters),
-            ApoapsisAltitudeMeters: orbit.ApoapsisAltitude(_currentBody.RadiusMeters),
+            AltitudeAslMeters: altAsl,
+            SurfaceSpeedMs: surfaceSpeedMs,
+            PeriapsisAltitudeMeters: peAlt,
+            ApoapsisAltitudeMeters: apAlt,
             IsHyperbolic: orbit.IsHyperbolic,
             IsLanded: _isLanded,
             MaxAltitudeMeters: _maxAltitude,
             HasDockedThisMission: _hasDockedThisMission,
-            BodiesWithPlantedFlags: GameSession.Instance.CrewRoster.GetBodiesWithFlags());
+            HasGatheredScienceOnBodyThisMission: _hasGatheredScienceOnCurrentBody,
+            ActiveVesselPartIds: _vesselGraph.GetPartIdSet(),
+            BodiesWithPlantedFlags: session.CrewRoster.GetBodiesWithFlags());
 
-        var completed = GameSession.Instance.Contracts.EvaluateFlight(snap);
+        var completed = session.Contracts.EvaluateFlight(snap, session.Reputation);
         foreach (var c in completed)
         {
-            GameSession.Instance.AwardCareerRewards(c.RewardFunds, c.RewardScience);
-            _hud.ShowBanner($"CONTRACT COMPLETE: {c.Title} (+${c.RewardFunds:N0}, +{c.RewardScience:F0} Sci)!", 5.0);
+            session.AwardCareerRewards(c.RewardFunds, c.RewardScience, c.RewardReputation);
+            _hud.ShowBanner($"★ CONTRACT COMPLETE: {c.Title} (+${c.RewardFunds:N0}, +{c.RewardScience:F0} Sci, +{c.RewardReputation:F0} Rep)!", 5.5);
         }
     }
 
@@ -875,6 +917,7 @@ public partial class FlightController : Node3D
             {
                 _currentBody = child;
                 _bodiesVisited.Add(child.Name);
+                _hasGatheredScienceOnCurrentBody = false;
                 _vesselPosBodyRel -= cPos;
                 _vesselVelBodyRel -= cVel;
                 _floatingOriginBodyRel = _vesselPosBodyRel;
@@ -884,6 +927,8 @@ public partial class FlightController : Node3D
                 if (_onRails)
                     _railsOrbit = OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
                 _patchRecomputeCooldown = 0.0;
+                _contractCheckCooldown = 0.0;
+                _hudScienceRefreshCooldown = 0.0;
                 _hud.ShowBanner($"Entered Sphere of Influence: {_currentBody.Name}!", 4.5);
                 return;
             }
@@ -896,6 +941,7 @@ public partial class FlightController : Node3D
             var (bPos, bVel) = _currentBody.GetRelativeStateAt(_ut);
             _currentBody = _currentBody.Parent;
             _bodiesVisited.Add(_currentBody.Name);
+            _hasGatheredScienceOnCurrentBody = false;
             _vesselPosBodyRel = bPos + _vesselPosBodyRel;
             _vesselVelBodyRel = bVel + _vesselVelBodyRel;
             _floatingOriginBodyRel = _vesselPosBodyRel;
@@ -905,6 +951,8 @@ public partial class FlightController : Node3D
             if (_onRails)
                 _railsOrbit = OrbitSolver.FromStateVectors(_vesselPosBodyRel, _vesselVelBodyRel, _currentBody.GravitationalParameter, _ut);
             _patchRecomputeCooldown = 0.0;
+            _contractCheckCooldown = 0.0;
+            _hudScienceRefreshCooldown = 0.0;
             _hud.ShowBanner($"Escaped into Sphere of Influence: {_currentBody.Name}!", 4.5);
         }
     }
@@ -1028,33 +1076,185 @@ public partial class FlightController : Node3D
         _patchRecomputeCooldown = 0.0;
     }
 
-    private void CollectScienceExperiment(string expId)
+    private void RunScienceExperiment(string expId, bool transmit)
     {
-        var def = GameSession.Instance.ScienceExperiments.FirstOrDefault(e => e.Id == expId);
+        var session = GameSession.Instance;
+        var def = session.ScienceExperiments.FirstOrDefault(e => e.Id == expId);
         if (def is null) return;
 
         double altAsl = _currentBody.GetAltitudeAboveSeaLevel(_vesselPosBodyRel);
         double altAgl = _currentBody.GetAltitudeAboveTerrain(_vesselPosBodyRel, _ut);
         var sit = ScienceLedger.ClassifySituation(_currentBody, altAsl, altAgl, _isLanded);
+        string biome = ScienceLedger.ClassifyBiome(_currentBody, _vesselPosBodyRel, _ut);
 
+        if (def.RequiresEva && !_isOnEva)
+        {
+            _hud.ShowBanner($"Go on EVA (V) to perform {def.Title}!", 2.5);
+            return;
+        }
+        if (def.RequiresCrew && !_vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0))
+        {
+            _hud.ShowBanner($"{def.Title} requires a crewed command pod!", 2.5);
+            return;
+        }
+        if (def.RequiresSurfaceSampleUnlock && !session.Facilities.CanTakeSurfaceSamples(session.Mode))
+        {
+            _hud.ShowBanner("🔒 Upgrade R&D to Level 2 to take Surface Samples!", 3.0);
+            return;
+        }
+        if (!string.IsNullOrEmpty(def.RequiredPartId) && !_vesselGraph.HasPart(def.RequiredPartId))
+        {
+            string reqName = session.PartRegistry.TryGet(def.RequiredPartId, out var reqPart) ? reqPart.Name : def.RequiredPartId;
+            _hud.ShowBanner($"Install '{reqName}' on your spacecraft to run {def.Title}!", 3.0);
+            return;
+        }
         if (!def.Situations.Contains(sit.ToString(), StringComparer.OrdinalIgnoreCase))
         {
             _hud.ShowBanner($"{def.Title} cannot be run in situation: {sit}", 2.5);
             return;
         }
 
-        var report = _missionScience.CollectExperiment(def.Id, def.Title, def.BaseValue, _currentBody, sit, _vesselGraph, def.RequiresScienceBay);
-        if (report is null)
+        if (transmit)
         {
-            _hud.ShowBanner(def.RequiresScienceBay && !_vesselGraph.HasScienceBay
-                ? "Requires SC-1 Science Bay part!"
-                : $"{def.Title} ({_currentBody.Name} - {sit}) already collected!", 2.5);
+            if (!_vesselGraph.HasAntenna)
+            {
+                _hud.ShowBanner("Install a Communotron-16 Antenna to transmit Science! (Use Keep instead)", 3.5);
+                return;
+            }
+            double totalEc = _vesselGraph.Parts.Sum(p => p.GetResource("ElectricCharge"));
+            if (totalEc < 3.0)
+            {
+                _hud.ShowBanner("Insufficient ElectricCharge to transmit Science! (Use Keep instead)", 3.0);
+                return;
+            }
+            double remEc = 3.0;
+            foreach (var p in _vesselGraph.Parts)
+            {
+                double avail = p.GetResource("ElectricCharge");
+                if (avail <= 0.0 || remEc <= 0.0) continue;
+                double take = System.Math.Min(avail, remEc);
+                p.Resources["ElectricCharge"] = avail - take;
+                remEc -= take;
+            }
+        }
+
+        var preview = session.CareerScience.PreviewExperiment(
+            def.Id, def.Title, def.BaseValue, def.MaxValue, def.TransmissionEfficiency,
+            _currentBody, biome, sit, def.BiomeDependent, transmit);
+
+        if (preview is null)
+        {
+            _hud.ShowBanner($"{def.Title} ({_currentBody.Name} - {biome} - {sit}) has no remaining Science!", 2.5);
             return;
         }
 
-        GameSession.Instance.CareerScience.CollectExperiment(def.Id, def.Title, def.BaseValue, _currentBody, sit, _vesselGraph, def.RequiresScienceBay);
-        GameSession.Instance.AwardCareerRewards(0.0, report.SciencePoints);
-        _hud.ShowBanner($"SCIENCE: {report.Title} ({report.BodyName} {report.Situation}) +{report.SciencePoints:F1} pts!", 4.0);
+        if (!transmit)
+        {
+            if (_storedScienceReports.Any(r => string.Equals(r.Key, preview.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                _hud.ShowBanner("Experiment already stored on board! Recover vessel to claim 100% Science.", 3.0);
+                return;
+            }
+            _storedScienceReports.Add(preview);
+            _hasGatheredScienceOnCurrentBody = true;
+            _contractCheckCooldown = 0.0;
+            _hudScienceRefreshCooldown = 0.0;
+            _hud.ShowBanner($"🧪 STORED ON BOARD: {preview.Title} ({preview.Biome}) +{preview.SciencePoints:F1} Sci (100% on Recovery)!", 4.0);
+        }
+        else
+        {
+            var committed = session.CareerScience.CommitReport(preview);
+            if (committed is null)
+            {
+                _hud.ShowBanner($"{def.Title} already fully transmitted!", 2.5);
+                return;
+            }
+            _transmittedScienceReports.Add(committed);
+            session.AwardCareerRewards(0.0, committed.SciencePoints, 0.5);
+            _hasGatheredScienceOnCurrentBody = true;
+            _contractCheckCooldown = 0.0;
+            _hudScienceRefreshCooldown = 0.0;
+            _hud.ShowBanner($"📡 TRANSMITTED: {committed.Title} ({committed.Biome}) +{committed.SciencePoints:F1} Sci ({def.TransmissionEfficiency * 100.0:F0}%)!", 4.5);
+        }
+    }
+
+    private void RefreshHudSciencePanel(double altAsl, double altAgl)
+    {
+        var session = GameSession.Instance;
+        var sit = ScienceLedger.ClassifySituation(_currentBody, altAsl, altAgl, _isLanded);
+        string biome = ScienceLedger.ClassifyBiome(_currentBody, _vesselPosBodyRel, _ut);
+        bool hasCrew = _vesselGraph.Parts.Any(p => p.Definition.CrewCapacity > 0);
+        bool hasAntenna = _vesselGraph.HasAntenna;
+        bool canSurfaceSample = session.Facilities.CanTakeSurfaceSamples(session.Mode);
+
+        var statuses = new List<ExperimentHudStatus>(session.ScienceExperiments.Count);
+        foreach (var def in session.ScienceExperiments)
+        {
+            string shortTitle = def.Id switch
+            {
+                "crew_report" => "Crew Report",
+                "eva_report" => "EVA Report",
+                "mystery_goo" => "Mystery Goo",
+                "temperature_scan" => "Thermometer",
+                "barometer_scan" => "Barometer",
+                "materials_study" => "SC-1 Materials",
+                "surface_sample" => "Surface Sample",
+                _ => def.Title
+            };
+
+            string? hint = null;
+            if (!string.IsNullOrEmpty(def.RequiredPartId) && !_vesselGraph.HasPart(def.RequiredPartId))
+                hint = "Not Fitted";
+            else if (def.RequiresEva && !_isOnEva)
+                hint = "Needs EVA";
+            else if (def.RequiresCrew && !hasCrew)
+                hint = "No Crew";
+            else if (def.RequiresSurfaceSampleUnlock && !canSurfaceSample)
+                hint = "R&D L2";
+            else if (!def.Situations.Contains(sit.ToString(), StringComparer.OrdinalIgnoreCase))
+                hint = "Wrong Alt";
+
+            bool canKeep = false;
+            bool canTx = false;
+            double keepPts = 0.0;
+            double txPts = 0.0;
+
+            if (hint is null)
+            {
+                var keepPrev = session.CareerScience.PreviewExperiment(
+                    def.Id, def.Title, def.BaseValue, def.MaxValue, def.TransmissionEfficiency,
+                    _currentBody, biome, sit, def.BiomeDependent, transmit: false);
+                if (keepPrev is not null && !_storedScienceReports.Any(r => string.Equals(r.Key, keepPrev.Key, StringComparison.OrdinalIgnoreCase)))
+                {
+                    canKeep = true;
+                    keepPts = keepPrev.SciencePoints;
+                }
+                else if (keepPrev is not null)
+                {
+                    hint = "Stored";
+                }
+
+                if (hasAntenna)
+                {
+                    var txPrev = session.CareerScience.PreviewExperiment(
+                        def.Id, def.Title, def.BaseValue, def.MaxValue, def.TransmissionEfficiency,
+                        _currentBody, biome, sit, def.BiomeDependent, transmit: true);
+                    if (txPrev is not null)
+                    {
+                        canTx = true;
+                        txPts = txPrev.SciencePoints;
+                    }
+                }
+
+                if (!canKeep && !canTx && hint is null)
+                    hint = "Done";
+            }
+
+            statuses.Add(new ExperimentHudStatus(def.Id, shortTitle, canKeep, canTx, keepPts, txPts, hint));
+        }
+
+        double storedPts = _storedScienceReports.Sum(r => r.SciencePoints);
+        _hud.UpdateSciencePanel(_currentBody.Name, biome, sit, _storedScienceReports.Count, storedPts, hasAntenna, statuses);
     }
 
     private void PerformQuickSave()
@@ -1096,29 +1296,75 @@ public partial class FlightController : Node3D
         _nextStageToFire = qs.NextStageToFire;
         _maxAltitude = qs.MaxAltitudeMeters;
         _planetRenderer.Initialize(_currentBody);
+        _hudScienceRefreshCooldown = 0.0;
         _hud.ShowBanner("QuickSave Restored (F9)", 2.5);
     }
 
     private void RecoverVessel()
     {
         ExitRailsWarp();
+        var session = GameSession.Instance;
         bool safe = _isLanded && _currentBody.IsHomeworld && _vesselGraph.PartCount > 0;
+
+        var allMissionReports = new List<ScienceReport>(_transmittedScienceReports);
+        double recoveredScienceFromReports = 0.0;
+        double vesselFlightRecoverySci = 0.0;
+        double refundFraction = 0.0;
+        double fundsRefunded = 0.0;
+        double repGained = 0.0;
+
         if (safe)
         {
-            // Refund 80% of surviving dry craft cost in Career Mode + increment crew missions
-            GameSession.Instance.AwardCareerRewards(_vesselGraph.TotalCostFunds * 0.80, 0.0);
-            GameSession.Instance.CrewRoster.GetActiveCommander().MissionsFlown++;
+            // Commit all 100% on-board stored experiments to the persistent R&D Science Archive
+            foreach (var stored in _storedScienceReports)
+            {
+                var committed = session.CareerScience.CommitReport(stored);
+                if (committed is not null)
+                {
+                    allMissionReports.Add(committed);
+                    recoveredScienceFromReports += committed.SciencePoints;
+                }
+            }
+            _storedScienceReports.Clear();
+
+            // Award one-time Vessel Flight Recovery Science Bonus (Atmospheric / Suborbital / Orbital / Lunar)
+            vesselFlightRecoverySci = session.CareerScience.AwardVesselRecoveryBonus(
+                _maxAltitude, _achievedOrbitThisMission, _bodiesVisited);
+
+            // Compute KSP distance-based part funds refund (98% near Space Center -> 50% far side)
+            Vector3d curBodyFixed = _currentBody.RotateToBodyFixed(_vesselPosBodyRel, _ut);
+            double distFromPad = Vector3d.Distance(curBodyFixed, _launchPadPosBodyFixed);
+            refundFraction = ScienceLedger.ComputeRecoveryRefundFraction(distFromPad, _currentBody.RadiusMeters);
+            fundsRefunded = session.Mode == GameMode.Career
+                ? System.Math.Round(_vesselGraph.TotalCostFunds * refundFraction)
+                : 0.0;
+
+            repGained = _launched ? (2.0 + (_achievedOrbitThisMission ? 5.0 : 0.0)) : 0.0;
+            session.AwardCareerRewards(fundsRefunded, recoveredScienceFromReports + vesselFlightRecoverySci, repGained);
+            if (_launched)
+                session.CrewRoster.GetActiveCommander().MissionsFlown++;
+
+            // Final contract check for Safe Recovery & Gather Science contracts
+            _contractCheckCooldown = 0.0;
+            UpdateCareerContracts(1.0);
         }
+
+        double totalScienceThisMission = allMissionReports.Sum(r => r.SciencePoints) + vesselFlightRecoverySci;
 
         var summary = new MissionRecoverySummary(
             VesselName: _vesselGraph.Name,
             MissionElapsedSeconds: _met,
             MaxAltitudeMeters: _maxAltitude,
             BodiesVisited: _bodiesVisited.ToList(),
-            ScienceReports: _missionScience.Reports.ToList(),
-            TotalScienceEarned: _missionScience.TotalScience,
+            ScienceReports: allMissionReports,
+            VesselFlightRecoveryScience: vesselFlightRecoverySci,
+            TotalScienceEarned: System.Math.Round(totalScienceThisMission, 1),
+            VesselFundsRefunded: fundsRefunded,
+            RecoveryRefundFraction: refundFraction,
+            ReputationGained: repGained,
             LandedSafely: safe);
-        GameSession.Instance.LastMissionSummary = summary;
+
+        session.LastMissionSummary = summary;
         _hud.ShowRecoverySummary(summary);
     }
 
@@ -1229,7 +1475,16 @@ public partial class FlightController : Node3D
             ? RailWarpLevels[System.Math.Clamp(_warpIndex, 0, RailWarpLevels.Length - 1)]
             : PhysicsWarpLevels[System.Math.Clamp(_warpIndex, 0, PhysicsWarpLevels.Length - 1)];
 
-        bool canRecover = _isLanded && _currentBody.IsHomeworld && _launched && !_isOnEva;
+        // Authentic KSP: Allow Recovery whenever safely landed on Homeworld (including LaunchPad science hops!)
+        bool canRecover = _isLanded && _currentBody.IsHomeworld && !_isOnEva;
+
+        var session = GameSession.Instance;
+        _hudScienceRefreshCooldown -= dt;
+        if (_hudScienceRefreshCooldown <= 0.0)
+        {
+            _hudScienceRefreshCooldown = 0.25;
+            RefreshHudSciencePanel(altAsl, altAgl);
+        }
 
         _hud.UpdateTelemetry(
             bodyName: _currentBody.Name,
@@ -1256,7 +1511,11 @@ public partial class FlightController : Node3D
             evaPropellant: _evaNode?.EvaPropellant ?? EvaController.MaxEvaPropellant,
             audioMuted: _audio.Muted,
             rendezvous: _lastRendezvous,
-            activeContracts: GameSession.Instance.Contracts.ActiveContracts,
+            activeContracts: session.Contracts.ActiveContracts,
+            gameMode: session.Mode,
+            funds: session.Funds,
+            spendableScience: session.SpendableScience,
+            reputation: session.Reputation,
             activeManeuver: _activeManeuver,
             currentUt: _ut,
             burnDuration: burnDur,

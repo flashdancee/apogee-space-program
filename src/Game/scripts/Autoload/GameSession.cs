@@ -13,7 +13,13 @@ public sealed record ScienceExperimentDef(
     string Id,
     string Title,
     double BaseValue,
-    bool RequiresScienceBay,
+    double MaxValue,
+    double TransmissionEfficiency,
+    bool BiomeDependent,
+    bool RequiresCrew,
+    bool RequiresEva,
+    bool RequiresSurfaceSampleUnlock,
+    string? RequiredPartId,
     List<string> Situations);
 
 public sealed record FlightQuickSave(
@@ -28,8 +34,9 @@ public sealed record FlightQuickSave(
     double MaxAltitudeMeters);
 
 /// <summary>
-/// Global Autoload managing data-driven JSON registries (solar system, 27 parts, science,
-/// TechTree, Contracts, CrewRoster), Sandbox vs. Career economy, craft persistence, and scene handoffs.
+/// Global Autoload managing data-driven JSON registries (solar system, 32 parts, 7 science experiments,
+/// 11-node TechTree, Storyline + Procedural Contracts, WorldFirsts, 6 Upgradeable Facilities, CrewRoster),
+/// Career / Science / Sandbox modes, and automatic disk persistence to user://career_save.json.
 /// </summary>
 public partial class GameSession : Node
 {
@@ -39,14 +46,23 @@ public partial class GameSession : Node
     public PartRegistry PartRegistry { get; private set; } = null!;
     public TechTree TechTree { get; private set; } = null!;
     public ContractManager Contracts { get; private set; } = null!;
+    public FacilityManager Facilities { get; } = new();
+    public WorldFirstsTracker WorldFirsts { get; } = new();
     public CrewRoster CrewRoster { get; } = new();
     public List<ScienceExperimentDef> ScienceExperiments { get; } = [];
     public ScienceLedger CareerScience { get; } = new();
 
-    // Career / Sandbox Economy
-    public bool IsSandboxMode { get; set; } = true;
-    public double Funds { get; set; } = 50_000.0;
-    public double SpendableScience { get; set; } = 20.0;
+    // Career / Science / Sandbox Profile State
+    public GameMode Mode { get; set; } = GameMode.Career;
+    public bool IsSandboxMode
+    {
+        get => Mode == GameMode.Sandbox;
+        set => Mode = value ? GameMode.Sandbox : GameMode.Career;
+    }
+
+    public double Funds { get; set; } = 25_000.0;
+    public double SpendableScience { get; set; } = 0.0;
+    public double Reputation { get; set; } = 0.0; // 0..1000 (0..100%)
     public bool LaunchFromRunway { get; set; }
 
     public VesselGraph ActiveCraft { get; set; } = null!;
@@ -54,33 +70,35 @@ public partial class GameSession : Node
     public MissionRecoverySummary? LastMissionSummary { get; set; }
 
     public string CraftsSaveDirectory => ProjectSettings.GlobalizePath("user://crafts");
+    public string CareerSaveFilePath => ProjectSettings.GlobalizePath("user://career_save.json");
+    public bool HasSavedCareer => File.Exists(CareerSaveFilePath);
 
     public override void _EnterTree()
     {
         Instance = this;
         LoadAllGameData();
+        if (HasSavedCareer)
+            LoadCareerFromDisk();
+        else
+            StartNewGame(GameMode.Career, saveImmediately: false);
     }
 
     public void LoadAllGameData()
     {
-        // 1. Solar System
         string bodyPath = ProjectSettings.GlobalizePath("res://data/bodies/starter_system.json");
         SolarSystem = File.Exists(bodyPath)
             ? SolarSystem.LoadFromFile(bodyPath)
             : SolarSystem.CreateDefaultStarterSystem();
 
-        // 2. Part Registry (loads all *.json packs under res://data/parts/)
         string partsDir = ProjectSettings.GlobalizePath("res://data/parts");
         PartRegistry = PartRegistry.LoadFromDirectory(partsDir);
 
-        // 3. Tech Tree & Contracts
         string techPath = ProjectSettings.GlobalizePath("res://data/career/tech_tree.json");
         TechTree = File.Exists(techPath) ? TechTree.LoadFromFile(techPath) : new TechTree();
 
         string contractPath = ProjectSettings.GlobalizePath("res://data/career/contracts.json");
         Contracts = File.Exists(contractPath) ? ContractManager.LoadFromFile(contractPath) : new ContractManager();
 
-        // 4. Science Experiments
         ScienceExperiments.Clear();
         string sciPath = ProjectSettings.GlobalizePath("res://data/science/experiments.json");
         if (File.Exists(sciPath))
@@ -90,25 +108,185 @@ public partial class GameSession : Node
                 ScienceExperiments.AddRange(doc.Experiments);
         }
 
-        // 5. Default active craft
         if (ActiveCraft is null && PartRegistry.All.Count > 0)
-            ActiveCraft = StarterCraftFactory.CreateOrbiter1(PartRegistry);
+            ActiveCraft = StarterCraftFactory.CreateFleaStarter(PartRegistry);
 
         EnsureStarterCraftPresetsSaved();
     }
 
-    public void AwardCareerRewards(double funds, double science)
+    /// <summary>
+    /// Resets progression and starts a fresh Career, Science, or Sandbox space program.
+    /// </summary>
+    public void StartNewGame(GameMode mode, bool saveImmediately = true)
+    {
+        Mode = mode;
+        LastMissionSummary = null;
+        QuickSave = null;
+        LaunchFromRunway = false;
+
+        string techPath = ProjectSettings.GlobalizePath("res://data/career/tech_tree.json");
+        TechTree = File.Exists(techPath) ? TechTree.LoadFromFile(techPath) : new TechTree();
+
+        string contractPath = ProjectSettings.GlobalizePath("res://data/career/contracts.json");
+        Contracts = File.Exists(contractPath) ? ContractManager.LoadFromFile(contractPath) : new ContractManager();
+
+        WorldFirsts.RestoreAchieved([]);
+        CareerScience.RestoreArchive([]);
+        CrewRoster.PlantedFlags.Clear();
+
+        if (mode == GameMode.Career)
+        {
+            Funds = 25_000.0;
+            SpendableScience = 0.0;
+            Reputation = 0.0;
+            Facilities.SetAllLevels(1);
+            if (PartRegistry.All.Count > 0)
+                ActiveCraft = StarterCraftFactory.CreateFleaStarter(PartRegistry);
+        }
+        else if (mode == GameMode.Science)
+        {
+            Funds = 9_999_999.0;
+            SpendableScience = 0.0;
+            Reputation = 0.0;
+            Facilities.SetAllLevels(3);
+            if (PartRegistry.All.Count > 0)
+                ActiveCraft = StarterCraftFactory.CreateFleaStarter(PartRegistry);
+        }
+        else
+        {
+            Funds = 9_999_999.0;
+            SpendableScience = 9_999.0;
+            Reputation = 1000.0;
+            Facilities.SetAllLevels(3);
+            if (PartRegistry.All.Count > 0)
+                ActiveCraft = StarterCraftFactory.CreateOrbiter1(PartRegistry);
+        }
+
+        if (saveImmediately)
+            SaveCareerToDisk();
+    }
+
+    public void SaveCareerToDisk()
+    {
+        try
+        {
+            var data = new CareerSaveData
+            {
+                Mode = Mode,
+                Funds = Funds,
+                SpendableScience = SpendableScience,
+                Reputation = Reputation,
+                FacilityLevels = Facilities.ExportLevels(),
+                UnlockedTechNodes = TechTree.UnlockedNodeIds.ToList(),
+                AcceptedContracts = Contracts.AcceptedIds.ToList(),
+                CompletedContracts = Contracts.CompletedIds.ToList(),
+                AchievedWorldFirsts = WorldFirsts.AchievedIds.ToList(),
+                ScienceArchive = CareerScience.ArchiveEntries.ToList(),
+                PlantedFlags = CrewRoster.PlantedFlags.Select(CareerSaveData.SavedFlagDto.FromFlag).ToList()
+            };
+            File.WriteAllText(CareerSaveFilePath, data.ToJson());
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"Could not save career state: {ex.Message}");
+        }
+    }
+
+    public bool LoadCareerFromDisk()
+    {
+        if (!File.Exists(CareerSaveFilePath))
+            return false;
+
+        try
+        {
+            var data = CareerSaveData.FromJson(File.ReadAllText(CareerSaveFilePath));
+            Mode = data.Mode;
+            Funds = data.Funds;
+            SpendableScience = data.SpendableScience;
+            Reputation = data.Reputation;
+
+            foreach (var (fac, lvl) in data.FacilityLevels)
+                Facilities.SetLevel(fac, lvl);
+
+            TechTree.RestoreUnlockedNodes(data.UnlockedTechNodes);
+            Contracts.RestoreState(data.AcceptedContracts, data.CompletedContracts, Reputation);
+            WorldFirsts.RestoreAchieved(data.AchievedWorldFirsts);
+            CareerScience.RestoreArchive(data.ScienceArchive);
+
+            CrewRoster.PlantedFlags.Clear();
+            foreach (var f in data.PlantedFlags)
+                CrewRoster.PlantedFlags.Add(f.ToFlag());
+
+            if (Mode == GameMode.Career && PartRegistry.All.Count > 0)
+                ActiveCraft = StarterCraftFactory.CreateFleaStarter(PartRegistry);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"Could not load career state: {ex.Message}");
+            return false;
+        }
+    }
+
+    public void AwardCareerRewards(double funds, double science, double reputationGain = 0.0)
     {
         Funds += funds;
         SpendableScience += science;
+        if (reputationGain != 0.0)
+            Reputation = CareerSaveData.ApplyReputationGain(Reputation, reputationGain);
+        SaveCareerToDisk();
     }
 
     public bool TryUnlockTechNode(string nodeId)
     {
         double sci = SpendableScience;
-        if (!TechTree.TryUnlockNode(nodeId, ref sci))
+        double rdCap = Facilities.GetMaxResearchNodeCost(Mode);
+        if (!TechTree.TryUnlockNode(nodeId, ref sci, rdCap))
             return false;
         SpendableScience = sci;
+        SaveCareerToDisk();
+        return true;
+    }
+
+    public bool TryUpgradeFacility(FacilityType facility)
+    {
+        double f = Funds;
+        if (!Facilities.TryUpgrade(facility, ref f))
+            return false;
+        Funds = f;
+        SaveCareerToDisk();
+        return true;
+    }
+
+    public bool TryAcceptContract(string contractId, out ContractDefinition? accepted)
+    {
+        double f = Funds;
+        int slots = Facilities.GetMaxActiveContracts(Mode);
+        if (!Contracts.TryAcceptContract(contractId, slots, ref f, out accepted))
+            return false;
+        Funds = f;
+        SaveCareerToDisk();
+        return true;
+    }
+
+    public bool TryCancelContract(string contractId)
+    {
+        double f = Funds;
+        double r = Reputation;
+        if (!Contracts.CancelActiveContract(contractId, ref f, ref r))
+            return false;
+        Funds = f;
+        Reputation = r;
+        SaveCareerToDisk();
+        return true;
+    }
+
+    public bool TryDeclineContract(string contractId)
+    {
+        if (!Contracts.DeclineContract(contractId, Reputation))
+            return false;
+        SaveCareerToDisk();
         return true;
     }
 
@@ -120,6 +298,7 @@ public partial class GameSession : Node
         try
         {
             Directory.CreateDirectory(CraftsSaveDirectory);
+            SaveCraftIfMissing("flea_starter", StarterCraftFactory.CreateFleaStarter(PartRegistry));
             SaveCraftIfMissing("hopper", StarterCraftFactory.CreateHopper(PartRegistry));
             SaveCraftIfMissing("orbiter_1", StarterCraftFactory.CreateOrbiter1(PartRegistry));
             SaveCraftIfMissing("selene_explorer", StarterCraftFactory.CreateLunarLander(PartRegistry));
@@ -167,20 +346,82 @@ public partial class GameSession : Node
         VesselGraph.DeserializeFromJson(File.ReadAllText(path), PartRegistry);
 
     public void GoToMainMenu() => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
+    public void GoToSpaceCenter() => GetTree().ChangeSceneToFile("res://scenes/SpaceCenter.tscn");
     public void GoToVab(bool sphRunwayMode = false)
     {
         LaunchFromRunway = sphRunwayMode;
         GetTree().ChangeSceneToFile("res://scenes/VAB.tscn");
     }
 
-    public void GoToMissionControl() => GetTree().ChangeSceneToFile("res://scenes/MissionControl.tscn");
+    public void GoToMissionControl(int initialTab = 0)
+    {
+        InitialMissionControlTab = initialTab;
+        GetTree().ChangeSceneToFile("res://scenes/MissionControl.tscn");
+    }
+
+    public int InitialMissionControlTab { get; set; }
+
+    public bool ValidateCraftForLaunch(VesselGraph craft, out string blockingReason)
+    {
+        blockingReason = "";
+        if (craft.PartCount == 0)
+        {
+            blockingReason = "Craft has no parts!";
+            return false;
+        }
+        if (Mode != GameMode.Career)
+            return true;
+
+        int maxParts = Facilities.GetMaxPartCount(Mode);
+        if (craft.PartCount > maxParts)
+        {
+            blockingReason = $"Part count ({craft.PartCount}) exceeds VAB Level {Facilities.GetLevel(FacilityType.Vab)} limit ({maxParts}) — Upgrade VAB!";
+            return false;
+        }
+
+        var massProps = SimCore.Physics.CompoundBodySolver.Compute(craft);
+        double maxMass = Facilities.GetMaxLaunchMassKg(Mode);
+        if (massProps.TotalMassKg > maxMass)
+        {
+            blockingReason = $"Mass ({massProps.TotalMassKg / 1000.0:F1}t) exceeds Launch Pad Level {Facilities.GetLevel(FacilityType.LaunchPad)} limit ({maxMass / 1000.0:F0}t) — Upgrade Launch Pad!";
+            return false;
+        }
+
+        double height = massProps.HighestPointLocalY - massProps.LowestPointLocalY;
+        double maxHeight = Facilities.GetMaxLaunchHeightMeters(Mode);
+        if (height > maxHeight)
+        {
+            blockingReason = $"Height ({height:F1}m) exceeds Launch Pad limit ({maxHeight:F0}m) — Upgrade Launch Pad!";
+            return false;
+        }
+
+        if (craft.TotalCostFunds > Funds + 1e-6)
+        {
+            blockingReason = $"Insufficient Funds: Craft costs ${craft.TotalCostFunds:N0} (Available: ${Funds:N0}) — Accept a Contract in Mission Control!";
+            return false;
+        }
+
+        foreach (var p in craft.Parts)
+        {
+            if (!TechTree.IsPartUnlocked(p.PartId, sandboxMode: false))
+            {
+                blockingReason = $"Part '{p.Definition.Name}' is not researched yet — Unlock it in R&D!";
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public void LaunchCraft(VesselGraph craft, bool? fromRunway = null)
     {
         ActiveCraft = craft.Clone();
         LaunchFromRunway = fromRunway ?? craft.IsSpaceplane;
-        if (!IsSandboxMode)
+        if (Mode == GameMode.Career)
+        {
             Funds = System.Math.Max(0.0, Funds - craft.TotalCostFunds);
+            SaveCareerToDisk();
+        }
         QuickSave = null;
         GetTree().ChangeSceneToFile("res://scenes/Flight.tscn");
     }

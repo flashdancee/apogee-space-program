@@ -8,10 +8,20 @@ using Godot;
 
 namespace Apogee.Game.Flight;
 
+public sealed record ExperimentHudStatus(
+    string ExperimentId,
+    string ShortTitle,
+    bool CanKeep,
+    bool CanTransmit,
+    double KeepPoints,
+    double TransmitPoints,
+    string? DisabledHint);
+
 /// <summary>
 /// Full KSP-inspired Flight HUD: Altimeter (ASL/AGL), Speed (Surface/Orbit), Time Warp controls,
 /// 3D NavBall (with target rendezvous markers), SAS &amp; RCS controls, Docking/Rendezvous telemetry,
-/// EVA / Plant Flag / Board controls, Live Career Contracts, Science, QuickSave, Audio Mute, and Recovery modal.
+/// EVA / Plant Flag / Board controls, Live Career Contracts &amp; Funds/Science/Rep,
+/// KSP-authentic Keep vs. Transmit Science Experiments by Biome/Situation, QuickSave, Audio Mute, and Recovery modal.
 /// </summary>
 public partial class FlightHud : CanvasLayer
 {
@@ -28,7 +38,7 @@ public partial class FlightHud : CanvasLayer
     public event Action? OnToggleMute;
     public event Action<int>? OnWarpDelta;
     public event Action<string>? OnWarpToSpecial;
-    public event Action<string>? OnCollectScience;
+    public event Action<string, bool>? OnRunExperiment;
     public event Action? OnQuickSave;
     public event Action? OnQuickLoad;
     public event Action? OnRecoverVessel;
@@ -47,7 +57,11 @@ public partial class FlightHud : CanvasLayer
     private Label _resourcesLabel = null!;
     private Label _maneuverLabel = null!;
     private Label _rendezvousLabel = null!;
+    private Label _careerStatusLabel = null!;
     private Label _contractsLabel = null!;
+    private Label _scienceStatusLabel = null!;
+    private VBoxContainer _scienceList = null!;
+    private readonly Dictionary<string, (Label Title, Button KeepBtn, Button TxBtn)> _scienceRows = new();
     private Label _bannerLabel = null!;
     private ProgressBar _throttleBar = null!;
     private ProgressBar _thermalBar = null!;
@@ -206,6 +220,11 @@ public partial class FlightHud : CanvasLayer
 
         vbox.AddChild(new HSeparator());
 
+        _careerStatusLabel = new Label { Text = "CAREER", AutowrapMode = TextServer.AutowrapMode.Word };
+        _careerStatusLabel.AddThemeFontSizeOverride("font_size", 11);
+        _careerStatusLabel.AddThemeColorOverride("font_color", new Color(0.62f, 0.98f, 0.72f));
+        vbox.AddChild(_careerStatusLabel);
+
         _contractsLabel = new Label { Text = "ACTIVE CONTRACTS:", AutowrapMode = TextServer.AutowrapMode.Word };
         _contractsLabel.AddThemeFontSizeOverride("font_size", 11);
         _contractsLabel.AddThemeColorOverride("font_color", new Color(0.76f, 0.90f, 1.0f));
@@ -214,16 +233,16 @@ public partial class FlightHud : CanvasLayer
 
     private void BuildRightTelemetryPanel()
     {
-        var panel = CreateGlassPanel(new Vector2(1290, 96), new Vector2(298, 560));
+        var panel = CreateGlassPanel(new Vector2(1268, 96), new Vector2(320, 690));
         panel.SetAnchorsPreset(Control.LayoutPreset.TopRight);
-        panel.OffsetLeft = -310;
+        panel.OffsetLeft = -332;
         panel.OffsetRight = -12;
         panel.OffsetTop = 96;
-        panel.OffsetBottom = 656;
+        panel.OffsetBottom = 786;
         AddChild(panel);
 
         var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 6);
+        vbox.AddThemeConstantOverride("separation", 5);
         panel.AddChild(vbox);
 
         var hdr = new Label { Text = "ORBITAL & RENDEZVOUS" };
@@ -248,13 +267,24 @@ public partial class FlightHud : CanvasLayer
         vbox.AddChild(new HSeparator());
 
         _mapBtn = SmallBtn("Toggle 3D Map View (M)", () => OnToggleMap?.Invoke());
-        _mapBtn.CustomMinimumSize = new Vector2(0, 30);
+        _mapBtn.CustomMinimumSize = new Vector2(0, 28);
         vbox.AddChild(_mapBtn);
 
-        vbox.AddChild(new Label { Text = "SCIENCE EXPERIMENTS" });
-        vbox.AddChild(SmallBtn("Crew Flight Report", () => OnCollectScience?.Invoke("crew_report")));
-        vbox.AddChild(SmallBtn("Gravimetric Telemetry Scan", () => OnCollectScience?.Invoke("telemetry_scan")));
-        vbox.AddChild(SmallBtn("Surface Regolith Sample", () => OnCollectScience?.Invoke("surface_sample")));
+        var sciHdr = new Label { Text = "SCIENCE (KEEP 100% vs. TRANSMIT)" };
+        sciHdr.AddThemeFontSizeOverride("font_size", 12);
+        sciHdr.AddThemeColorOverride("font_color", new Color(0.55f, 0.88f, 1.0f));
+        vbox.AddChild(sciHdr);
+
+        _scienceStatusLabel = new Label { Text = "Biome: LaunchPad • SurfaceLanded", AutowrapMode = TextServer.AutowrapMode.Word };
+        _scienceStatusLabel.AddThemeFontSizeOverride("font_size", 11);
+        _scienceStatusLabel.AddThemeColorOverride("font_color", new Color(0.82f, 0.92f, 0.98f));
+        vbox.AddChild(_scienceStatusLabel);
+
+        var sciScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 175) };
+        _scienceList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _scienceList.AddThemeConstantOverride("separation", 4);
+        sciScroll.AddChild(_scienceList);
+        vbox.AddChild(sciScroll);
 
         vbox.AddChild(new HSeparator());
 
@@ -268,7 +298,10 @@ public partial class FlightHud : CanvasLayer
         _recoverBtn.Visible = false;
         vbox.AddChild(_recoverBtn);
 
-        vbox.AddChild(SmallBtn("Revert to VAB / SPH", () => OnRevertToVab?.Invoke()));
+        var navRow = new HBoxContainer();
+        navRow.AddChild(SmallBtn("Revert to VAB", () => OnRevertToVab?.Invoke()));
+        navRow.AddChild(SmallBtn("Space Center", () => Autoload.GameSession.Instance.GoToSpaceCenter()));
+        vbox.AddChild(navRow);
     }
 
     private void BuildBottomNavBallPanel()
@@ -350,12 +383,12 @@ public partial class FlightHud : CanvasLayer
         _bannerLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.90f, 0.45f));
         AddChild(_bannerLabel);
 
-        _recoveryModal = CreateGlassPanel(new Vector2(520, 220), new Vector2(560, 390));
+        _recoveryModal = CreateGlassPanel(new Vector2(500, 200), new Vector2(620, 460));
         _recoveryModal.SetAnchorsPreset(Control.LayoutPreset.Center);
-        _recoveryModal.OffsetLeft = -280;
-        _recoveryModal.OffsetRight = 280;
-        _recoveryModal.OffsetTop = -195;
-        _recoveryModal.OffsetBottom = 195;
+        _recoveryModal.OffsetLeft = -310;
+        _recoveryModal.OffsetRight = 310;
+        _recoveryModal.OffsetTop = -230;
+        _recoveryModal.OffsetBottom = 230;
         _recoveryModal.Visible = false;
         AddChild(_recoveryModal);
 
@@ -365,19 +398,85 @@ public partial class FlightHud : CanvasLayer
 
         var rTitle = new Label { Text = "MISSION RECOVERY SUMMARY", HorizontalAlignment = HorizontalAlignment.Center };
         rTitle.AddThemeFontSizeOverride("font_size", 22);
+        rTitle.AddThemeColorOverride("font_color", new Color(0.55f, 0.96f, 0.72f));
         rv.AddChild(rTitle);
         rv.AddChild(new HSeparator());
 
-        _recoveryBodyLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.Word, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        _recoveryBodyLabel.AddThemeFontSizeOverride("font_size", 14);
-        rv.AddChild(_recoveryBodyLabel);
+        var rScroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        _recoveryBodyLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.Word, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _recoveryBodyLabel.AddThemeFontSizeOverride("font_size", 13);
+        rScroll.AddChild(_recoveryBodyLabel);
+        rv.AddChild(rScroll);
 
         var rRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        rRow.AddThemeConstantOverride("separation", 14);
-        rRow.AddChild(SmallBtn("Mission Control / R&D", () => Autoload.GameSession.Instance.GoToMissionControl()));
-        rRow.AddChild(SmallBtn("Return to VAB", () => OnRevertToVab?.Invoke()));
-        rRow.AddChild(SmallBtn("Main Menu", () => Autoload.GameSession.Instance.GoToMainMenu()));
+        rRow.AddThemeConstantOverride("separation", 10);
+        var kscBtn = SmallBtn("Space Center Hub", () => Autoload.GameSession.Instance.GoToSpaceCenter());
+        kscBtn.Modulate = new Color(0.45f, 1.0f, 0.55f);
+        rRow.AddChild(kscBtn);
+        rRow.AddChild(SmallBtn("R&D Tech Tree", () => Autoload.GameSession.Instance.GoToMissionControl(1)));
+        rRow.AddChild(SmallBtn("Mission Control", () => Autoload.GameSession.Instance.GoToMissionControl(0)));
+        rRow.AddChild(SmallBtn("VAB", () => OnRevertToVab?.Invoke()));
         rv.AddChild(rRow);
+    }
+
+    public void UpdateSciencePanel(
+        string bodyName,
+        string biome,
+        FlightSituation situation,
+        int storedCount,
+        double storedPoints,
+        bool hasAntenna,
+        IReadOnlyList<ExperimentHudStatus> experiments)
+    {
+        string antTxt = hasAntenna ? "Antenna OK" : "No Antenna";
+        _scienceStatusLabel.Text =
+            $"{bodyName} • {biome} ({situation})\n" +
+            $"On-Board: {storedCount} (+{storedPoints:F1} Sci) • {antTxt}";
+
+        foreach (var exp in experiments)
+        {
+            if (!_scienceRows.TryGetValue(exp.ExperimentId, out var row))
+            {
+                var hbox = new HBoxContainer();
+                hbox.AddThemeConstantOverride("separation", 4);
+
+                var lbl = new Label
+                {
+                    Text = exp.ShortTitle,
+                    SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                    ClipText = true
+                };
+                lbl.AddThemeFontSizeOverride("font_size", 11);
+
+                string capturedId = exp.ExperimentId;
+                var keepBtn = SmallBtn("Keep", () => OnRunExperiment?.Invoke(capturedId, false));
+                keepBtn.CustomMinimumSize = new Vector2(68, 22);
+                var txBtn = SmallBtn("Tx", () => OnRunExperiment?.Invoke(capturedId, true));
+                txBtn.CustomMinimumSize = new Vector2(62, 22);
+
+                hbox.AddChild(lbl);
+                hbox.AddChild(keepBtn);
+                hbox.AddChild(txBtn);
+                _scienceList.AddChild(hbox);
+
+                row = (lbl, keepBtn, txBtn);
+                _scienceRows[exp.ExperimentId] = row;
+            }
+
+            row.Title.Text = exp.DisabledHint is not null ? $"{exp.ShortTitle} ({exp.DisabledHint})" : exp.ShortTitle;
+            row.Title.AddThemeColorOverride("font_color",
+                exp.CanKeep || exp.CanTransmit
+                    ? new Color(0.88f, 0.96f, 1.0f)
+                    : new Color(0.55f, 0.60f, 0.68f));
+
+            row.KeepBtn.Disabled = !exp.CanKeep;
+            row.KeepBtn.Text = exp.CanKeep ? $"Keep +{exp.KeepPoints:F1}" : "Keep --";
+            row.KeepBtn.Modulate = exp.CanKeep ? new Color(0.52f, 1.0f, 0.62f) : Colors.White;
+
+            row.TxBtn.Disabled = !exp.CanTransmit;
+            row.TxBtn.Text = exp.CanTransmit ? $"Tx +{exp.TransmitPoints:F1}" : "Tx --";
+            row.TxBtn.Modulate = exp.CanTransmit ? new Color(0.50f, 0.85f, 1.0f) : Colors.White;
+        }
     }
 
     public void UpdateTelemetry(
@@ -406,6 +505,10 @@ public partial class FlightHud : CanvasLayer
         bool audioMuted,
         RendezvousTelemetry? rendezvous,
         IEnumerable<ContractDefinition> activeContracts,
+        GameMode gameMode,
+        double funds,
+        double spendableScience,
+        double reputation,
         ManeuverNode? activeManeuver,
         double currentUt,
         double burnDuration,
@@ -463,10 +566,14 @@ public partial class FlightHud : CanvasLayer
             $"Power: {ec:F0}/{ecMax:F0} EC" +
             (ablMax > 0 ? $"  |  Ablator: {abl:F0}/{ablMax:F0}" : "");
 
+        _careerStatusLabel.Text = gameMode == GameMode.Career
+            ? $"FUNDS: ${funds:N0} | SCI: {spendableScience:F1} | REP: {reputation / 10.0:F0}%"
+            : $"{gameMode.ToString().ToUpper()} | SCI: {spendableScience:F1}";
+
         var contractLines = activeContracts.Take(3).Select(c => $"• {c.Title}").ToList();
         _contractsLabel.Text = contractLines.Count > 0
-            ? "CONTRACTS:\n" + string.Join("\n", contractLines)
-            : "All Active Contracts Completed!";
+            ? "ACTIVE CONTRACTS:\n" + string.Join("\n", contractLines)
+            : "No Active Contracts (Accept in Mission Control)";
 
         if (activeManeuver is not null)
         {
@@ -504,16 +611,28 @@ public partial class FlightHud : CanvasLayer
     public void ShowRecoverySummary(MissionRecoverySummary summary)
     {
         string reportsText = summary.ScienceReports.Count == 0
-            ? "  (No new experiments recorded)"
-            : string.Join("\n", summary.ScienceReports.Select(r => $"  • {r.Title} ({r.BodyName} - {r.Situation}): +{r.SciencePoints:F1} Sci"));
+            ? "  (No new experiment reports on this flight)"
+            : string.Join("\n", summary.ScienceReports.Select(r =>
+                $"  • {r.Title} ({r.BodyName} - {r.Biome} - {r.Situation}) [{(r.WasTransmitted ? "Transmitted" : "Recovered")}]: +{r.SciencePoints:F1} Sci"));
+
+        string flightBonusLine = summary.VesselFlightRecoveryScience > 0.0
+            ? $"  ★ Vessel Flight Recovery Bonus: +{summary.VesselFlightRecoveryScience:F1} Sci\n"
+            : "";
+
+        string refundLine = summary.VesselFundsRefunded > 0.0
+            ? $"Parts Refunded: +${summary.VesselFundsRefunded:N0} ({summary.RecoveryRefundFraction * 100.0:F0}% distance recovery)\n"
+            : "";
 
         _recoveryBodyLabel.Text =
             $"Spacecraft: {summary.VesselName}\n" +
-            $"Mission Duration: {SimMathBridge.FormatDuration(summary.MissionElapsedSeconds)}\n" +
-            $"Peak Altitude: {SimMathBridge.FormatDistance(summary.MaxAltitudeMeters)}\n" +
-            $"Bodies Visited: {string.Join(", ", summary.BodiesVisited)}\n" +
-            $"Status: {(summary.LandedSafely ? "SAFE RECOVERY" : "MISSION ENDED")}\n\n" +
-            $"Science Earned: +{summary.TotalScienceEarned:F1} pts\n{reportsText}";
+            $"Status: {(summary.LandedSafely ? "SAFE RECOVERY ON AURELIA" : "MISSION ENDED")}\n" +
+            $"Mission Duration: {SimMathBridge.FormatDuration(summary.MissionElapsedSeconds)}   |   Peak Altitude: {SimMathBridge.FormatDistance(summary.MaxAltitudeMeters)}\n" +
+            $"Bodies Visited: {string.Join(", ", summary.BodiesVisited)}\n\n" +
+            refundLine +
+            $"Reputation Gained: +{summary.ReputationGained:F1}\n" +
+            $"Total Science Earned This Flight: +{summary.TotalScienceEarned:F1} pts\n" +
+            flightBonusLine +
+            reportsText;
         _recoveryModal.Visible = true;
     }
 

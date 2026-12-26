@@ -1,6 +1,7 @@
 using Apogee.Game.Autoload;
 using Apogee.Game.Bridge;
 using Apogee.Game.Visuals;
+using Apogee.SimCore.Career;
 using Apogee.SimCore.Math;
 using Apogee.SimCore.Physics;
 using Apogee.SimCore.Vessel;
@@ -10,11 +11,11 @@ namespace Apogee.Game.Vab;
 
 /// <summary>
 /// Full 3D Vehicle Assembly Building (VAB) editor:
-/// - Categorized data-driven Part Palette
+/// - Categorized data-driven Part Palette (32 parts, locked/unlocked by R&amp;D Tech Tree in Career/Science)
 /// - Stack Above / Stack Below / Radial Symmetry (1x..8x) attachment + vertical radial offset
 /// - Live 3D CoM, CoT, and CoL overlay markers
-/// - Interactive Staging Stack with live stage-by-stage Delta-V & TWR Engineer Report
-/// - Undo/Redo, .craft.json save/load, starter presets, and direct Launch to Aurelia Pad
+/// - Interactive Staging Stack with live stage-by-stage Delta-V, TWR, and Career Facility Limit validation
+/// - Undo/Redo, .craft.json save/load, Flea-1 &amp; starter presets, and direct Launch to Aurelia Pad/Runway
 /// </summary>
 public partial class VabController : Node3D
 {
@@ -46,8 +47,11 @@ public partial class VabController : Node3D
     private VBoxContainer _stageList = null!;
     private VBoxContainer _partTreeList = null!;
     private Label _summaryLabel = null!;
+    private Label _limitsLabel = null!;
+    private Label _contractsReminderLabel = null!;
     private Label _statusLabel = null!;
     private Label _selectedPartLabel = null!;
+    private Button _launchBtn = null!;
     private OptionButton _attachModeOption = null!;
     private OptionButton _symmetryOption = null!;
     private SpinBox _stageSpin = null!;
@@ -58,7 +62,10 @@ public partial class VabController : Node3D
     public override void _Ready()
     {
         var session = GameSession.Instance;
-        _craft = session.ActiveCraft?.Clone() ?? StarterCraftFactory.CreateOrbiter1(session.PartRegistry);
+        _craft = session.ActiveCraft?.Clone()
+            ?? (session.Mode == GameMode.Career
+                ? StarterCraftFactory.CreateFleaStarter(session.PartRegistry)
+                : StarterCraftFactory.CreateOrbiter1(session.PartRegistry));
         _selectedPartId = _craft.RootPartId;
         _newPartStage = _craft.MaxStageIndex;
 
@@ -195,14 +202,15 @@ public partial class VabController : Node3D
         topRow.AddThemeConstantOverride("separation", 10);
         topBar.AddChild(topRow);
 
-        AddBtn(topRow, "← Menu", () => GameSession.Instance.GoToMainMenu());
-        AddBtn(topRow, "R&D", () => GameSession.Instance.GoToMissionControl());
+        AddBtn(topRow, "← Space Center", () => GameSession.Instance.GoToSpaceCenter());
+        AddBtn(topRow, "R&D", () => GameSession.Instance.GoToMissionControl(1));
 
-        _craftNameEdit = new LineEdit { Text = _craft.Name, CustomMinimumSize = new Vector2(180, 32) };
+        _craftNameEdit = new LineEdit { Text = _craft.Name, CustomMinimumSize = new Vector2(165, 32) };
         _craftNameEdit.TextChanged += txt => _craft.Name = string.IsNullOrWhiteSpace(txt) ? "Untitled" : txt;
         topRow.AddChild(_craftNameEdit);
 
         AddBtn(topRow, "Pod", ResetToPod);
+        AddBtn(topRow, "Flea-1", () => LoadPreset("flea"));
         AddBtn(topRow, "Hopper", () => LoadPreset("hopper"));
         AddBtn(topRow, "Orbiter", () => LoadPreset("orbiter"));
         AddBtn(topRow, "Docking", () => LoadPreset("docking"));
@@ -212,12 +220,11 @@ public partial class VabController : Node3D
         AddBtn(topRow, "Save", SaveCurrentCraft);
 
         var sphBtn = new CheckButton { Text = "SPH Runway", ButtonPressed = GameSession.Instance.LaunchFromRunway };
-        Button launchBtn = null!;
         sphBtn.Toggled += on =>
         {
             GameSession.Instance.LaunchFromRunway = on;
-            if (launchBtn is not null)
-                launchBtn.Text = on ? "LAUNCH RUNWAY  ✈" : "LAUNCH TO PAD  ▶";
+            if (_launchBtn is not null)
+                _launchBtn.Text = on ? "LAUNCH RUNWAY  ✈" : "LAUNCH TO PAD  ▶";
         };
         topRow.AddChild(sphBtn);
 
@@ -227,11 +234,11 @@ public partial class VabController : Node3D
 
         topRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
 
-        launchBtn = AddBtn(
+        _launchBtn = AddBtn(
             topRow,
             GameSession.Instance.LaunchFromRunway ? "LAUNCH RUNWAY  ✈" : "LAUNCH TO PAD  ▶",
-            () => GameSession.Instance.LaunchCraft(_craft, GameSession.Instance.LaunchFromRunway));
-        launchBtn.Modulate = new Color(0.45f, 1.0f, 0.55f);
+            AttemptLaunch);
+        _launchBtn.Modulate = new Color(0.45f, 1.0f, 0.55f);
 
         // Left Panel: Part Palette & Attachment Options
         var leftPanel = CreatePanel(new Vector2(12, 66), new Vector2(360, 820), new Color(0.06f, 0.09f, 0.14f, 0.90f));
@@ -313,9 +320,18 @@ public partial class VabController : Node3D
         rightVBox.AddChild(engTitle);
 
         _summaryLabel = new Label { Text = "Computing...", AutowrapMode = TextServer.AutowrapMode.Word };
-        _summaryLabel.AddThemeFontSizeOverride("font_size", 13);
+        _summaryLabel.AddThemeFontSizeOverride("font_size", 12);
         _summaryLabel.AddThemeColorOverride("font_color", new Color(0.76f, 0.95f, 0.80f));
         rightVBox.AddChild(_summaryLabel);
+
+        _limitsLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.Word };
+        _limitsLabel.AddThemeFontSizeOverride("font_size", 12);
+        rightVBox.AddChild(_limitsLabel);
+
+        _contractsReminderLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.Word };
+        _contractsReminderLabel.AddThemeFontSizeOverride("font_size", 11);
+        _contractsReminderLabel.AddThemeColorOverride("font_color", new Color(0.72f, 0.88f, 1.0f));
+        rightVBox.AddChild(_contractsReminderLabel);
 
         _selectedPartLabel = new Label { Text = "Selected: None", AutowrapMode = TextServer.AutowrapMode.Word };
         _selectedPartLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.88f, 0.48f));
@@ -493,6 +509,7 @@ public partial class VabController : Node3D
         var reg = GameSession.Instance.PartRegistry;
         _craft = preset switch
         {
+            "flea" => StarterCraftFactory.CreateFleaStarter(reg),
             "hopper" => StarterCraftFactory.CreateHopper(reg),
             "lander" => StarterCraftFactory.CreateLunarLander(reg),
             "docking" => StarterCraftFactory.CreateOrbitalShuttle(reg),
@@ -504,6 +521,17 @@ public partial class VabController : Node3D
         _craftNameEdit.Text = _craft.Name;
         _statusLabel.Text = $"Loaded preset '{_craft.Name}'.";
         RebuildVesselVisualsAndStats();
+    }
+
+    private void AttemptLaunch()
+    {
+        var session = GameSession.Instance;
+        if (!session.ValidateCraftForLaunch(_craft, out string blockingReason))
+        {
+            _statusLabel.Text = $"LAUNCH BLOCKED: {blockingReason}";
+            return;
+        }
+        session.LaunchCraft(_craft, session.LaunchFromRunway);
     }
 
     private void SaveCurrentCraft()
@@ -537,7 +565,8 @@ public partial class VabController : Node3D
 
     private void RebuildVesselVisualsAndStats()
     {
-        GameSession.Instance.ActiveCraft = _craft;
+        var session = GameSession.Instance;
+        session.ActiveCraft = _craft;
 
         foreach (Node c in _vesselRoot.GetChildren()) c.QueueFree();
         foreach (Node c in _markersRoot.GetChildren()) c.QueueFree();
@@ -578,17 +607,57 @@ public partial class VabController : Node3D
         // Update Engineer Report & Delta-V UI
         var dv = DeltaVCalculator.Compute(_craft);
         double firstTwr = dv.Stages.FirstOrDefault(s => s.ActiveEngineCount > 0)?.TwrSeaLevel ?? 0.0;
+        double heightM = massProps.HighestPointLocalY - massProps.LowestPointLocalY;
         string stability = massProps.CenterOfLiftLocal.Y <= massProps.CenterOfMassLocal.Y
             ? "Stable (CoL ≤ CoM)"
             : "WARN: CoL ahead of CoM";
-        string budget = GameSession.Instance.IsSandboxMode
-            ? $"Cost: ${_craft.TotalCostFunds:N0} (Sandbox)"
-            : $"Cost: ${_craft.TotalCostFunds:N0} / Funds: ${GameSession.Instance.Funds:N0}";
+        string budget = session.Mode == GameMode.Career
+            ? $"Cost: ${_craft.TotalCostFunds:N0} / Funds: ${session.Funds:N0}"
+            : $"Cost: ${_craft.TotalCostFunds:N0} ({session.Mode})";
 
         _summaryLabel.Text =
-            $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  {budget}\n" +
-            $"Total Δv: {dv.TotalDeltaVVacuum:F0} m/s (Vac)  /  {dv.TotalDeltaVSeaLevel:F0} m/s (SL)\n" +
+            $"Parts: {_craft.PartCount}  |  Wet: {SimMathBridge.FormatMass(dv.WetMassKg)}  |  H: {heightM:F1}m\n" +
+            $"{budget}  |  Science: {session.SpendableScience:F1}\n" +
+            $"Total Δv: {dv.TotalDeltaVVacuum:F0} m/s (Vac) / {dv.TotalDeltaVSeaLevel:F0} m/s (SL)\n" +
             $"Liftoff TWR: {firstTwr:F2}   •   {stability}";
+
+        // Career Facility Limit & Launch Readiness check
+        bool canLaunch = session.ValidateCraftForLaunch(_craft, out string blockingReason);
+        if (session.Mode == GameMode.Career)
+        {
+            int maxParts = session.Facilities.GetMaxPartCount(session.Mode);
+            double maxMassT = session.Facilities.GetMaxLaunchMassKg(session.Mode) / 1000.0;
+            string maxPartsText = maxParts == int.MaxValue ? "∞" : maxParts.ToString();
+            string maxMassText = double.IsInfinity(maxMassT) ? "∞" : $"{maxMassT:F0}t";
+
+            if (canLaunch)
+            {
+                _limitsLabel.Text = $"✓ PAD CLEAR: Parts {_craft.PartCount}/{maxPartsText} • Mass {dv.WetMassKg / 1000.0:F1}/{maxMassText}";
+                _limitsLabel.AddThemeColorOverride("font_color", new Color(0.45f, 1.0f, 0.55f));
+            }
+            else
+            {
+                _limitsLabel.Text = $"✖ {blockingReason}";
+                _limitsLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.48f, 0.42f));
+            }
+        }
+        else
+        {
+            _limitsLabel.Text = $"✓ {session.Mode} Mode — Unrestricted Pad & VAB";
+            _limitsLabel.AddThemeColorOverride("font_color", new Color(0.55f, 0.90f, 1.0f));
+        }
+
+        if (_launchBtn is not null)
+        {
+            _launchBtn.Disabled = !canLaunch;
+            _launchBtn.Modulate = canLaunch ? new Color(0.45f, 1.0f, 0.55f) : new Color(0.85f, 0.45f, 0.45f);
+        }
+
+        // Active Contracts reminder so player knows mission targets while building
+        var activeContracts = session.Contracts.ActiveContracts.Take(2).ToList();
+        _contractsReminderLabel.Text = activeContracts.Count > 0
+            ? "ACTIVE CONTRACTS:\n" + string.Join("\n", activeContracts.Select(c => $"• {c.Title}"))
+            : "No active contracts — Accept one at Mission Control!";
 
         if (_selectedPartId is not null && _craft.TryGetPart(_selectedPartId, out var sel))
             _selectedPartLabel.Text = $"Selected: {sel.Definition.Name} (Stage {sel.StageIndex})";

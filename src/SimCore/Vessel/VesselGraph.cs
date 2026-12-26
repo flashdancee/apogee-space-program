@@ -637,6 +637,15 @@ public sealed class VesselGraph
     public bool HasScienceBay =>
         _partsById.Values.Any(p => p.Definition.ScienceBaseValue > 0.0);
 
+    public bool HasAntenna =>
+        _partsById.Values.Any(p => p.Definition.IsAntenna || p.Definition.Category == "Command");
+
+    public bool HasPart(string partId) =>
+        _partsById.Values.Any(p => string.Equals(p.PartId, partId, StringComparison.OrdinalIgnoreCase));
+
+    public HashSet<string> GetPartIdSet() =>
+        new(_partsById.Values.Select(p => p.PartId), StringComparer.OrdinalIgnoreCase);
+
     public bool HasAirIntake =>
         _partsById.Values.Any(p => p.Definition.AirIntake is not null);
 
